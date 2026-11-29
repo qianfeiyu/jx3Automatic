@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import math
+
 import re
 import time
 from typing import Callable
@@ -23,6 +25,10 @@ _MAP_ID_RE = re.compile(r"\[[^\]]*\]")
 _LEADING_ID_RE = re.compile(r"^\s*\d{1,4}\]")
 # 坐标行的形状：三组数字用逗号/点隔开（X 4~6 位、Y 4~6 位、Z 6~8 位）
 _COORD_SHAPE_RE = re.compile(r"\d{4,6}\s*[,.]\s*\d{4,6}\s*[,.]\s*\d{5,8}")
+
+
+# 单帧内出现这么大的位移，基本可以断定是「锁错框」，不是真的移动
+JUMP_SUSPECT_UNITS = 30000.0
 
 
 def clean_coord_text(text: str) -> str:
@@ -132,11 +138,34 @@ class ScreenCoordReader:
             text = clean_coord_text(self.read_text_binary(frame, region=self.region))
             best = self._checked(text, self._accept(parse_coord_tolerant(text, self._last) or parse_coord_line(text)))
         if best is not None:
+            # 一帧内跳几千单位不可能（最快的大轻功也就 ~2500 单位/秒）。
+            # 出现这种跳变，八成是锁错框了：丢掉锁定、重新检测一次再说。
+            if self._last is not None:
+                jump = math.hypot(best.x - self._last.x, best.y - self._last.y)
+                if jump > JUMP_SUSPECT_UNITS:
+                    self.reset()
+                    redetected = self._detect_and_lock(frame)
+                    if redetected is not None:
+                        self._last = redetected
+                        return redetected
+                    return None
             self._last = best
             self._fail_streak = 0
             return best
         self._fail_streak += 1
         return None
+
+    def reset(self) -> None:
+        """丢掉锁定的框，下次 read 重新全屏检测。
+
+        为什么需要：锁定的是「哪一行」，一旦锁到了屏幕上别的数字（NPC 名字里的数字、
+        任务次数之类），之后每次读的都是**稳定但错误**的值——多次采样取众数也挡不住
+        （2026-11-29 实测：人明明在若兰旁边，连读 8 次都是 558 尺外的假坐标）。
+        """
+        self.region = None
+        self._last = None
+        self._fail_streak = 0
+        self._next_detect_allowed = 0.0
 
     def _detect_and_lock(self, frame: np.ndarray) -> Coord | None:
         """检测模式找坐标行：慢（约 2 秒），但能把整行从别的 UI 里精确分出来。

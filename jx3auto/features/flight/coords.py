@@ -177,6 +177,13 @@ def _flight_cfg() -> dict:
     return _FLIGHT_CFG
 
 
+def reset_coord_reader() -> None:
+    """丢掉屏幕识别器锁定的框，强制下次重新检测（锁错框时用）。"""
+    global _SCREEN_READER
+    if _SCREEN_READER is not None and hasattr(_SCREEN_READER, "reset"):
+        _SCREEN_READER.reset()
+
+
 def read_coords(frame=None) -> Coord | None:
     """按优先级读坐标：插件文件 → 插件日志 → 屏幕上「当前位置」文字。"""
     cfg = _flight_cfg()

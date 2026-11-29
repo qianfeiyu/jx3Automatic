@@ -99,3 +99,18 @@ def test_height_continuity_still_rejects_same_frame_transposition():
     assert reader.read(frame) is not None
     ocr.text = "25193,17689,1193609"
     assert reader.read(frame) is None
+
+
+def test_reader_reset_clears_lock():
+    """锁错框时必须能重置，否则每次读到的都是「稳定但错误」的坐标。
+
+    2026-11-29 实测：人明明在若兰旁边，连读 8 次都是 558 尺外的假坐标，
+    多次采样取众数完全无效（错误是稳定的）。
+    """
+    from jx3auto.features.flight.coord_screen import ScreenCoordReader
+
+    reader = ScreenCoordReader()
+    reader.region = (100, 200, 300, 40)
+    reader._last = None
+    reader.reset()
+    assert reader.region is None
