@@ -48,3 +48,20 @@ def test_character_select_picks_character():
 def test_queue_over_budget_asks_human():
     d = decide(obs(queue_elapsed_s=121.0), Budgets(queue_s=120.0))
     assert d.action == "queue_wait"
+
+
+def test_coordinates_visible_means_done():
+    """读到坐标就算进世界：2026-11-29 实测 HUD 图标没匹配上，流程在
+    「客户端正在加载」里死循环了 10 分钟（内存涨到 477MB）。"""
+    assert decide(obs(in_world=True), Budgets()).action == "done"
+
+
+def test_in_world_beats_loading_wait():
+    """客户端在跑、HUD 没命中，但能读到坐标 → 必须判 done 而不是继续等。"""
+    d = decide(obs(client_running=True, hud=False, in_world=True), Budgets())
+    assert d.action == "done"
+    assert "坐标" in d.reason
+
+def test_still_loading_without_coordinates_keeps_waiting():
+    d = decide(obs(client_running=True, hud=False, in_world=False), Budgets())
+    assert d.action == "wait_loading"

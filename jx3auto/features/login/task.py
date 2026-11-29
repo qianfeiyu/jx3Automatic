@@ -92,6 +92,9 @@ class LoginLoop:
         self.clicked_login = False
         self.login_clicked_at: float | None = None
         self.clicked_enter_at: float | None = None
+        self.loading_since: float | None = None
+        self._coord_checked_at = 0.0
+        self._coord_last = False
         self.window_cfg = config.get("window", {})
         # 冷启动时游戏客户端还不存在，会话要等到它出现再建
         self.session: GameSession | None = None
@@ -184,6 +187,28 @@ class LoginLoop:
         return float(self.per_template.get(key, self.threshold))
 
     # --- 一步 -------------------------------------------------------------
+    def _in_world(self, frame: np.ndarray | None) -> bool:
+        """能不能读到「当前位置」坐标——能读到就说明人在图里。
+
+        为什么不只看 HUD 模板：2026-11-29 实测进世界后 hud 图标没匹配上，
+        decide 就一直判「客户端正在加载」，陷入死循环（跑满 10 分钟还在转）。
+        坐标通道是常开的，读得到就是最硬的证据；读不到就放弃，避免每帧都做重检测。
+        """
+        if frame is None:
+            return False
+        now = time.time()
+        # 按时间节流（不是设次数上限）：加载阶段读不到很正常，但真进世界时必须还能试
+        if now - self._coord_checked_at < 2.0:
+            return self._coord_last
+        self._coord_checked_at = now
+        try:
+            from ..flight.coords import read_coords
+
+            self._coord_last = read_coords(frame) is not None
+        except Exception:  # noqa: BLE001 - 坐标通道坏了也不能卡住登录
+            self._coord_last = False
+        return self._coord_last
+
     def observe(self, frame: np.ndarray | None) -> Observation:
         if self.resume:
             return Observation(
@@ -223,6 +248,7 @@ class LoginLoop:
             login_form=hit("login_form"),
             char_select=hit("character") or (frame is not None and charselect.enter_game_visible(frame)),
             hud=hit("hud"),
+            in_world=self._in_world(frame),
             client_running=client_running,
             error=match_error(frame, self.cfg, self.templates) if frame is not None else None,
             queue_elapsed_s=queue_elapsed(time.time(), self.clicked_enter_at),
@@ -243,6 +269,8 @@ class LoginLoop:
 
     def apply(self, decision: Decision, frame: np.ndarray) -> None:
         action = decision.action
+        if action != "wait_loading":
+            self.loading_since = None
         if action in ("done", "stop", "queue_wait"):
             return
         if self.dry_run and action not in ("launch_launcher", "show_launcher", "wait_update"):
@@ -280,6 +308,15 @@ class LoginLoop:
             self.log("启动器还没就绪（可能在更新）")
             time.sleep(float(self.cfg.get("update_poll_s", 2.0)))
         elif action == "wait_loading":
+            # 客户端在跑但一直没进任何已知界面：按 loading_s 兜住，别无限转
+            if self.loading_since is None:
+                self.loading_since = time.time()
+            waited = time.time() - self.loading_since
+            limit = float(self.timeouts.get("loading_s", 180.0))
+            if waited > limit:
+                raise RuntimeError(
+                    f"客户端 {limit:.0f}s 仍未进世界（既没匹配到 HUD 也没读到坐标）"
+                )
             time.sleep(float(self.cfg.get("poll_s", 1.0)))
         elif action == "fill_form":
             self.stage = "form"

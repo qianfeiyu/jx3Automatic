@@ -30,6 +30,8 @@ class Observation:
     login_form: bool = False
     char_select: bool = False
     hud: bool = False
+    # 读得到「当前位置」坐标 → 已经在世界里（比 HUD 图标可靠，2026-11-29 踩坑）
+    in_world: bool = False
     client_running: bool = False
     error: str | None = None
     queue_elapsed_s: float = 0.0
@@ -52,6 +54,8 @@ def decide(obs: Observation, budgets: Budgets | None = None) -> Decision:
 
     if obs.hud:
         return Decision(ACTION_DONE, "hud 可见，已经在世界里")
+    if obs.in_world:
+        return Decision(ACTION_DONE, "读到坐标，已经在世界里")
     if obs.error:
         return Decision(ACTION_STOP, f"出现异常提示：{obs.error}")
 
