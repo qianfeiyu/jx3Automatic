@@ -151,13 +151,22 @@ def main() -> int:
 
             if stuck >= 1:
                 escape_count += 1
-                sign = 1 if escape_count % 2 else -1
-                if escape_count % 3 == 1:
-                    print(f"     撞住了（位移 {moved:.0f}）→ 先退一步")
+                # 先试跳跃：低矮的台阶、杂物堆都能「按住 W + 空格」跳过去
+                # （主人 2026-11-29 实测，柒柒旁边那堆箱子就属于这种）
+                if escape_count % 4 in (1, 2):
+                    print(f"     撞住了（位移 {moved:.0f}）→ 按住 W 跳一下")
+                    keys.key_down("w")
+                    time.sleep(0.15)
+                    keys.press("space", 60)
+                    time.sleep(0.55)
+                    keys.key_up("w")
+                elif escape_count % 4 == 3:
+                    print(f"     还挡着 → 退一步再找角度")
                     keys.key_down("s")
                     time.sleep(0.7)
                     keys.key_up("s")
                 else:
+                    sign = 1 if escape_count % 8 else -1
                     print(f"     还挡着 → 侧移 {sign * 55:+d} 度绕开")
                     keys.turn_key(turn_key_for(sign * 55), deg_to_ms(55))
                     time.sleep(0.3)
