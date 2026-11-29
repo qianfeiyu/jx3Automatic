@@ -100,8 +100,15 @@ def main() -> int:
     round_index = 0
     attempts = 0
     max_attempts = args.rounds * 4
+    from jx3auto.features.death import is_downed
+
     while round_index < args.rounds and attempts < max_attempts:
         attempts += 1
+        # 先确认人还站着：倒地时坐标照样能读，但按什么都不会动，
+        # 不检查的话只会看到「连续两步没转动」（2026-11-29 真实踩坑）
+        if is_downed(grab()):
+            print("角色倒地（重伤），先原地疗伤再来")
+            return 3
         here = coords()
         if here is None:
             print(f"  读不到坐标，重试（第 {attempts} 次采样）")

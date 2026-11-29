@@ -72,6 +72,25 @@ def describe(chain: dict) -> str:
     return "\n".join(lines)
 
 
+def clear_ui(log=print) -> None:
+    """按两次 ESC 清掉残留弹窗。
+
+    实测坑（2026-11-29）：上一步在目标点按 F 会弹出任务对话，窗口开着时
+    游戏吞掉 WASD——按键服务日志显示 play 正常执行，角色却一动不动。
+    """
+    try:
+        sys.path.insert(0, str(ROOT))
+        from jx3auto.features.flight.keyclient import KeyClient
+
+        keys = KeyClient()
+        for _ in range(2):
+            keys.press("esc", 60)
+            time.sleep(0.35)
+        log("  → 已按 ESC 清弹窗")
+    except Exception as error:  # noqa: BLE001 - 清 UI 失败不该中断整条链
+        log(f"  → 清弹窗失败（忽略）：{error}")
+
+
 def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     """跑一步，返回退出码。"""
     route = str(step["route"])
@@ -85,6 +104,8 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     if dry_run:
         cmd.append("--dry-run")
 
+    if not dry_run and step.get("clear_ui", True):
+        clear_ui()
     print(f"  → 回放 {route}" + (f"，落地后走向「{walk_target}」" if walk_target else ""))
     result = subprocess.run(cmd, cwd=str(ROOT))
     if result.returncode != 0:

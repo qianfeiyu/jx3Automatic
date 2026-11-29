@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT))
 from jx3auto.features.flight.keyclient import KeyClient  # noqa: E402
 from jx3auto.features.flight.align import align_bearing  # noqa: E402
 from jx3auto.features.flight.arrow_heading import MinimapHeading  # noqa: E402
+from jx3auto.features.death import is_downed  # noqa: E402
 from jx3auto.features.flight.replay import (  # noqa: E402
     DEVIATION_LIMIT_UNITS,
     START_TOLERANCE_UNITS,
@@ -279,6 +280,7 @@ def main() -> int:
         keys.play(timeline)
         last_log = -99.0
         last_inject = -99.0
+        last_death_check = -99.0
         while time.time() - started < limit:
             time.sleep(MONITOR_EVERY_S)
             current = read_coords(grab())
@@ -287,6 +289,13 @@ def main() -> int:
             gap_now = distance_to_path(current.x, current.y, route["track"])
             worst = max(worst, gap_now)
             elapsed = time.time() - started
+            if elapsed - last_death_check >= 2.0:
+                last_death_check = elapsed
+                if is_downed(grab()):
+                    aborted_reason = "角色倒地（重伤），回放中止"
+                    keys.cancel_play()
+                    time.sleep(0.2)
+                    break
             if elapsed - last_log >= 4.0:
                 last_log = elapsed
                 print(f"  +{elapsed:4.0f}s 横向偏离 {gap_now / UNITS_PER_CHI:5.1f} 尺")
