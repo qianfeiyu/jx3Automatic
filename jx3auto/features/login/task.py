@@ -305,15 +305,26 @@ class LoginLoop:
             time.sleep(float(self.cfg.get("after_login_s", 4.0)))
         elif action == "pick_character":
             self.stage = "select"
-            picked = charselect.pick_character(
-                self.session, frame, self.templates.get("character"), self.threshold
-            )
-            if not picked:
-                row = charselect.find_character_row(frame, str(self.cfg.get("character", "")))
-                if row is not None:
-                    self.log(f"模板没命中，OCR 找到角色行 {row}，点它")
-                    self.session.click_client(*row)
-                    picked = True
+            # 选角列表有渲染动画：刚切到这一屏时列表可能还是空的，单次判定会误报
+            # 「没找到角色」（2026-11-29 实测：同一张截图后续匹配是 1.000）。
+            picked = False
+            attempts = int(self.cfg.get("char_select_retries", 6))
+            for attempt in range(1, attempts + 1):
+                frame = self.session.grab()
+                picked = charselect.pick_character(
+                    self.session, frame, self.templates.get("character"), self.threshold
+                )
+                if not picked:
+                    row = charselect.find_character_row(frame, str(self.cfg.get("character", "")))
+                    if row is not None:
+                        self.log(f"模板没命中，OCR 找到角色行 {row}，点它")
+                        self.session.click_client(*row)
+                        picked = True
+                if picked:
+                    break
+                if attempt < attempts:
+                    self.log(f"角色列表还没出现（第 {attempt}/{attempts} 次），等一下重试")
+                    time.sleep(1.0)
             if not picked:
                 raise RuntimeError(f"选角列表里没找到角色 {self.cfg.get('character')!r}")
             self.log(f"选中角色 {self.cfg.get('character')}")
