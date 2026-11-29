@@ -8,4 +8,6 @@ templates/login/characters/*.png
 # 录制数据太大不进库，但目标点表是运行必需的
 data/*
 !data/quest_targets.json
+!data/chains/
+!data/chains/*.json
 .superpowers/

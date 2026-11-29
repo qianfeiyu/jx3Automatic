@@ -1,0 +1,15 @@
+{
+  "name": "抄碑文（柒柒 → 碑文 → 柒柒）",
+  "note": "碑文抄写有 10 秒进度条，接任务后正式抄写时留 11 秒等待",
+  "steps": [
+    {
+      "route": "route_chaobeiwen_1126-235405",
+      "walk_target": "抄碑文-任务点",
+      "wait_s": 11
+    },
+    {
+      "route": "route_beiwen_back_1126-235641",
+      "walk_target": "纯阳日常-柒柒"
+    }
+  ]
+}

@@ -176,6 +176,31 @@ data/flights/route_<label>_<时间戳>/
 
 录制数据太大（一条 1000 尺路线约 250MB 录像）**不进版本库**，`data/*` 除 `quest_targets.json` 都忽略。
 
+### 串联成一条日常（链）
+
+一条日常往往不止一段路线。链就是一个 JSON（`data/chains/<名字>.json`）：
+
+```json
+{
+  "name": "抄碑文",
+  "steps": [
+    {"route": "route_chaobeiwen_1126-235405", "walk_target": "抄碑文-任务点", "wait_s": 11},
+    {"route": "route_beiwen_back_1126-235641", "walk_target": "纯阳日常-柒柒"}
+  ]
+}
+```
+
+```bash
+python tools/route_chain.py --list
+python tools/route_chain.py --chain chaobeiwen --dry-run
+python tools/route_chain.py --chain chaobeiwen
+python tools/route_chain.py --chain chaobeiwen --from 2    # 从第 2 步接着跑
+```
+
+每一步做三件事：**回放路线 → 落地走到 `walk_target` 并按 F → 等 `wait_s` 秒**。
+`wait_s` 专门留给进度条、读条、对话这类「不是按键但需要时间」的交互
+（抄碑文正式抄写有 10 秒进度条，所以那一步给 11 秒）。
+
 ### 现有路线
 
 | 路线 | 长度 | 回放时长 | 起点误差 | 终点误差 |
