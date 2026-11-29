@@ -212,7 +212,7 @@ def main() -> int:
     os.environ.setdefault("JX3_CAPTURE_METHOD", "screen")
     from jx3auto.core.capture import grab_window
     from jx3auto.core.window import ensure_foreground, find_window
-    from jx3auto.features.flight.coords import read_coords, read_coords_robust
+    from jx3auto.features.flight.coords import read_coords, read_coords_robust, reset_coord_reader
 
     info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
     ensure_foreground(info.hwnd, timeout_s=1.0)
@@ -239,6 +239,9 @@ def main() -> int:
         if ok:
             break
         print(f"  第 {attempt + 1} 次起点校验：偏 {gap:.0f} 单位（约 {gap / UNITS_PER_CHI:.0f} 尺），重试…")
+        # 偏得离谱多半是识别器锁错框（稳定地读错），下一轮前强制重新检测
+        if gap > UNITS_PER_CHI * 300:
+            reset_coord_reader()
         time.sleep(0.3)
     if here is None:
         print("读不到当前坐标：确认「当前位置」显示开着、没有被其他面板挡住")
