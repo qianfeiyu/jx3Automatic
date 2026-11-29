@@ -184,7 +184,7 @@ data/flights/route_<label>_<时间戳>/
 {
   "name": "抄碑文",
   "steps": [
-    {"route": "route_chaobeiwen_1126-235405", "walk_target": "抄碑文-任务点", "wait_s": 11},
+    {"route": "route_chaobeiwen_1126-235405", "walk_target": "抄碑文-任务点", "wait_s": 15},
     {"route": "route_beiwen_back_1126-235641", "walk_target": "纯阳日常-柒柒"}
   ]
 }
@@ -199,7 +199,7 @@ python tools/route_chain.py --chain chaobeiwen --from 2    # 从第 2 步接着�
 
 每一步做三件事：**回放路线 → 落地走到 `walk_target` 并按 F → 等 `wait_s` 秒**。
 `wait_s` 专门留给进度条、读条、对话这类「不是按键但需要时间」的交互
-（抄碑文正式抄写有 10 秒进度条，所以那一步给 11 秒）。
+（抄碑文正式抄写有 10 秒进度条，但游戏内计时偏慢，那一步给 15 秒）。
 
 ### 现有路线
 
