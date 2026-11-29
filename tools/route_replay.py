@@ -58,23 +58,41 @@ MONITOR_EVERY_S = 0.25
 RELEASE_GRACE_S = 1.5
 
 
-def _land_safely(keys, log=print, vertical: bool = True) -> None:
-    """空中收尾：**先松 W，再按一下空格** → 垂直下落。
+def _land_safely(keys, grab=None, read_coords=None, log=print) -> None:
+    """空中收尾：空格 → 双击 W（进轻功「垂直下落」形态）→ 落地后松 W。
 
-    只松 W 会从「大轻功」转成「滑行」，角色继续往前飘——2026-11-29 就是这样
-    沿着坡度一路飘进悬崖、摔成重伤的。按一下空格才是垂直落地。
-
-    vertical=False 时退回旧的 T4→T5 降落动作（低空贴着地面时更稳）。
+    2026-11-29 两次实测教训：
+      1. 只松 W = 转滑行，会继续往前飘（冲下悬崖摔死）；
+      2. 只按空格 = 自由落体，半空中也会摔死。
+    正确动作是空格之后补一下双击 W，进入「垂直下落」的轻功形态，
+    有控制地往下沉，落地再松手。
     """
     try:
-        if vertical:
-            log("  收尾：松 W + 按空格 → 垂直下落")
-            keys.land_vertical()
+        log("  收尾：空格 → 双击 W（垂直下落轻功）→ 落地松手")
+        keys.press("space", 60)
+        time.sleep(0.12)
+        keys.dash()
+        # 等落地：z 不再变化就算着了（最多等 8 秒）
+        if read_coords is not None and grab is not None:
+            last_z = None
+            stable = 0
+            for _ in range(40):
+                time.sleep(0.2)
+                now = read_coords(grab())
+                if now is None:
+                    continue
+                if last_z is not None and abs(now.z - last_z) < 150:
+                    stable += 1
+                    if stable >= 3:
+                        log(f"  已落地（z≈{now.z:.0f}）")
+                        break
+                else:
+                    stable = 0
+                last_z = now.z
         else:
-            log("  收尾：走 T4→T5 降落动作")
-            keys.descend()
-        time.sleep(1.6)
+            time.sleep(2.0)
     finally:
+        keys.key_up("w")
         keys.release_all()
 
 
@@ -330,7 +348,7 @@ def main() -> int:
                 )
                 keys.cancel_play()
                 time.sleep(0.2)
-                _land_safely(keys)
+                _land_safely(keys, grab, read_coords)
                 break
     else:
         # 分段回放（实验）：每段原子执行，段间量一次坐标/朝向并纠偏
@@ -358,7 +376,7 @@ def main() -> int:
                     )
                     keys.cancel_play()
                     time.sleep(0.2)
-                    _land_safely(keys)
+                    _land_safely(keys, grab, read_coords)
                     break
                 # 只在「W 按住、真正在轻功里」的时候纠偏：主人录的路线里有几段是
                 # 松开 W 滑行的，滑行中转向不会真正改朝向（要按一次空格才调整），
@@ -379,12 +397,10 @@ def main() -> int:
                                           tol=args.correct_tol * 0.6, rounds=5, fine=False)
             seg_from = seg_to
 
-    if aborted_reason is None and limit < route["duration"]:
-        # --max-seconds 截断：时间线没跑完，说明可能还在空中
-        _land_safely(keys)
     if aborted_reason is None:
-        # 跑完了：时间线末尾通常是「松 W 转滑行」，会继续往前飘，补一下垂直下落
-        _land_safely(keys)
+        # 正常结束（含 --max-seconds 截断）：时间线末尾通常是「松 W 转滑行」，
+        # 角色还在空中往前飘，必须补一套垂直下落，否则会飘出去或者直接摔下来
+        _land_safely(keys, grab, read_coords)
     # 兜底：无论怎么结束都把键松开
     keys.release_all()
     final = read_coords(grab())
