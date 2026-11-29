@@ -315,3 +315,27 @@ def test_trim_tail_releases_keys_left_pressed():
     out = trim_tail(route, 5.0)
     assert out["held"] == []                       # 被补了松开
     assert out["timeline"][-1]["key"] == "w" and out["timeline"][-1]["down"] is False
+
+
+def test_time_origin_uses_whichever_starts_earlier(tmp_path):
+    """按键比第一个坐标更早时，零点必须取按键，否则起手键会被压成 0ms。
+
+    2026-11-29 实测：坐标通道有约 1 秒预热延迟，第一条录制里前 5 个按键
+    （双击 W + 空格）全被压到 0ms，双击间隔丢失、起手直接失效。
+    """
+    import json as _json
+
+    coords_t0 = 100.0
+    (tmp_path / "coords.jsonl").write_text(
+        "\n".join(_json.dumps({"ts": coords_t0 + t, "x": 43000.0, "y": 46000.0, "z": 1_150_000})
+                 for t in (0.0, 1.0, 2.0)) + "\n", encoding="utf-8")
+    # 按键从坐标之前 0.9 秒就开始，且保留 90ms 的双击间隔
+    (tmp_path / "keys.jsonl").write_text(
+        "\n".join(_json.dumps({"t": coords_t0 + t, "key": k, "down": d})
+                 for t, k, d in ((-0.9, "w", True), (-0.81, "w", False), (-0.7, "w", True))) + "\n",
+        encoding="utf-8")
+    route = load_route(tmp_path)
+    dts = [row["dt"] for row in route["timeline"]]
+    assert dts[0] == 0.0 and dts[1] == 0.09 and dts[2] == 0.2   # 间隔保住了
+    # 轨迹跟着平移：第一个坐标现在落在 0.9 秒处
+    assert abs(route["track"][0][0] - 0.9) < 1e-6

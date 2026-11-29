@@ -156,16 +156,27 @@ def load_route(route_dir: Path | str) -> dict:
     route = Path(route_dir)
     events = load_events(route / "keys.jsonl")
     # 轨迹的绝对零点 = 录制开始时刻；时间线要和它对齐
-    base: float | None = None
+    # 零点要取「按键」和「坐标」里更早的那个：坐标通道有约 1 秒预热延迟，
+    # 录制开始时按键往往比第一个坐标还早，只按坐标取零点会把起手几个键压成 0ms
+    # （双击 W 的 90ms 间隔就没了，起手直接失效——2026-11-29 实测）。
+    coords_t0: float | None = None
     try:
         for line in (route / "coords.jsonl").read_text(encoding="utf-8", errors="ignore").splitlines():
             if line.strip():
-                base = float(json.loads(line)["ts"])
+                coords_t0 = float(json.loads(line)["ts"])
                 break
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-        base = None
+        coords_t0 = None
+    key_t0 = events[0]["t"] if events else None
+    candidates = [t for t in (coords_t0, key_t0) if t is not None]
+    base = min(candidates) if candidates else None
     timeline = build_timeline(events, base=base)
     track = load_track(route / "coords.jsonl")
+    if base is not None and coords_t0 is not None:
+        # 轨迹原本以「第一个坐标」为 0，现在要跟时间线共用更早的零点
+        shift = coords_t0 - base
+        if shift > 0:
+            track = [(t + shift, x, y) for t, x, y in track]
     return {
         "dir": str(route),
         "events": events,
