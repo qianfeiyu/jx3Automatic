@@ -1,0 +1,349 @@
+"""常驻按键服务：只提权一次，之后靠文件收指令。
+
+为什么要这样：每起一次提权进程，UAC 就会把游戏窗口挤成窗口化、焦点跑掉，
+接着发出去的按键（比如双击 W）就被系统吃掉。实测主人双击 W 没反应就是这个原因。
+
+用法：
+  1. 提权跑一次：python tools/key_server.py --seconds 3600
+  2. 之后别的工具/脚本只要往 debug/key_cmd.jsonl 追加一行 {"key":"space"} 即可
+  3. 每次执行前都会先把游戏窗口拉到前台，执行结果写到 debug/key_server.log
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+CMD = ROOT / "debug" / "key_cmd.jsonl"
+LOG = ROOT / "debug" / "key_server.log"
+
+
+def log(message: str) -> None:
+    with LOG.open("a", encoding="utf-8") as handle:
+        handle.write(f"{time.time():.3f} {message}\n")
+
+
+def main() -> int:
+    # 必须先声明 DPI 感知：否则 Windows 会把屏幕尺寸报成缩放后的逻辑尺寸（2048×1152），
+    # 我们传的游戏坐标（2560×1351 基准）会被算超界、钳到屏幕边缘，点击就落到别处。
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:  # noqa: BLE001
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:  # noqa: BLE001
+            pass
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seconds", type=float, default=3600.0)
+    args = parser.parse_args()
+
+    from jx3auto.core.ps2 import Ps2Keyboard
+    from jx3auto.core.window import ensure_foreground, find_window
+
+    keyboard = Ps2Keyboard()
+    if not keyboard.open():
+        log("PS/2 打不开（需要管理员）")
+        return 1
+    log("服务启动")
+
+    mouse = None
+    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    u32 = ctypes.windll.user32
+
+    CMD.parent.mkdir(parents=True, exist_ok=True)
+    CMD.write_text("", encoding="utf-8")
+    offset = 0
+    deadline = time.time() + args.seconds
+    while time.time() < deadline:
+        try:
+            text = CMD.read_text(encoding="utf-8-sig")
+        except OSError:
+            time.sleep(0.05)
+            continue
+        if len(text) > offset:
+            chunk = text[offset:]
+            offset = len(text)
+            for line in chunk.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    command = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                key = str(command.get("key", "space"))
+                action = str(command.get("action", "press"))
+
+                if action == "ping":
+                    # ping 顺便把游戏拉回前台：客户端读画面时就不会抓到别的窗口
+                    ensure_foreground(info.hwnd, timeout_s=0.8)
+                    log(f"ping 前台={ctypes.windll.user32.GetForegroundWindow() == info.hwnd}")
+                    continue
+
+                if action == "click":
+                    # 鼠标左键点击也必须从提权进程发（剑三是高完整性进程，UIPI 会拦普通进程的输入）
+                    cx = int(command.get("x", 0))
+                    cy = int(command.get("y", 0))
+                    try:
+                        ensure_foreground(info.hwnd, timeout_s=0.8)
+                        from jx3auto.core.input import click as _click
+
+                        _click(cx, cy)
+                        log(f"click ({cx},{cy}) 前台={ctypes.windll.user32.GetForegroundWindow() == info.hwnd}")
+                    except Exception as error:  # noqa: BLE001
+                        log(f"click 失败: {error}")
+                    continue
+
+                if action == "play":
+                    # 原子回放一条按键时间线：客户端只发一条命令，服务端按毫秒执行。
+                    # 为什么要这样：客户端一个键一个键发，每次都要 ensure_foreground +
+                    # 文件轮询，双击 W 的 90ms 间隔会被拖成几百毫秒，疾跑就触发不了。
+                    ensure_foreground(info.hwnd, timeout_s=1.5)
+                    time.sleep(0.15)
+                    events = command.get("events") or []
+                    base = time.time()
+                    pressed: set[str] = set()
+                    cancel_path = ROOT / "debug" / "key_cancel"
+                    inject_path = ROOT / "debug" / "key_inject.jsonl"
+                    inject_offset = 0
+                    for event in events:
+                        # 运行中注入：客户端在回放期间想纠偏，就往这个文件追加
+                        # {"key":"[","hold_ms":28}；服务端在按键间隙顺手执行，
+                        # 时间线不中断（分段回放会造成时间线错位，见 route_replay 注释）
+                        try:
+                            text = inject_path.read_text(encoding="utf-8", errors="ignore")
+                        except OSError:
+                            text = ""
+                        if len(text) > inject_offset:
+                            for line in text[inject_offset:].splitlines():
+                                line = line.strip()
+                                if not line:
+                                    continue
+                                try:
+                                    cmd = json.loads(line)
+                                except json.JSONDecodeError:
+                                    continue
+                                ikey = str(cmd.get("key", ""))
+                                if ikey:
+                                    keyboard.press(ikey, hold_ms=int(cmd.get("hold_ms", 30)))
+                                    log(f"inject press {ikey}")
+                            inject_offset = len(text)
+                        # 允许中途取消：客户端中止回放时写这个文件，
+                        # 否则 play 会把剩下几十秒的按键全部按完（release_all 还排在它后面）
+                        if cancel_path.exists():
+                            try:
+                                cancel_path.unlink()
+                            except OSError:
+                                pass
+                            log("play cancelled")
+                            break
+                        try:
+                            target = base + float(event.get("dt", 0.0))
+                        except (AttributeError, TypeError, ValueError):
+                            continue
+                        delay = target - time.time()
+                        if delay > 0:
+                            time.sleep(min(delay, 5.0))
+                        key = str(event.get("key", ""))
+                        if not key:
+                            continue
+                        if bool(event.get("down", True)):
+                            keyboard.key_down(key)
+                            pressed.add(key)
+                        else:
+                            keyboard.key_up(key)
+                            pressed.discard(key)
+                    for key in sorted(pressed):
+                        keyboard.key_up(key)
+                    log(f"play done {len(events)} 事件（补松 {len(pressed)} 键）")
+                    continue
+
+                if action == "play_range":
+                    # 只回放时间线里 [from, to) 这一段，让客户端能在段与段之间纠偏。
+                    # 段内仍然原子执行（双击 W 的 90ms 间隔不能被文件轮询拉长）。
+                    ensure_foreground(info.hwnd, timeout_s=1.0)
+                    time.sleep(0.05)
+                    events = command.get("events") or []
+                    seg_from = float(command.get("from", 0.0))
+                    seg_to = float(command.get("to", 1e9))
+                    base = time.time()
+                    pressed: set[str] = set()
+                    cancel_path = ROOT / "debug" / "key_cancel"
+                    for event in events:
+                        try:
+                            dt = float(event.get("dt", 0.0))
+                        except (TypeError, ValueError):
+                            continue
+                        if dt < seg_from:
+                            continue
+                        if dt >= seg_to:
+                            break
+                        if cancel_path.exists():
+                            try:
+                                cancel_path.unlink()
+                            except OSError:
+                                pass
+                            log("play_range cancelled")
+                            break
+                        delay = (base + dt - seg_from) - time.time()
+                        if delay > 0:
+                            time.sleep(min(delay, 5.0))
+                        key = str(event.get("key", ""))
+                        if not key:
+                            continue
+                        if bool(event.get("down", True)):
+                            keyboard.key_down(key)
+                            pressed.add(key)
+                        else:
+                            keyboard.key_up(key)
+                            pressed.discard(key)
+                    for key in sorted(pressed):
+                        keyboard.key_up(key)
+                    log(f"play_range done [{seg_from:.1f},{seg_to:.1f}) {len(events)} 事件")
+                    continue
+
+                if action == "release_all":
+                    # 中止回放用：把所有可能按住的键都松开
+                    for key in ("w", "a", "s", "d", "space", "shift"):
+                        keyboard.key_up(key)
+                    log("release_all done")
+                    continue
+
+                if action == "dash":
+                    # 只做「双击 W + 按住 W」，不打纵跃。
+                    # 大轻功的爬升必须按段位一步步来（见 tools/flight_fly.py）：
+                    # 一口气把三段空格塞完，实测只爬到 +4 米，撞山就是这么来的。
+                    # 这里只负责把疾跑触发、W 按住，之后由客户端按段位补空格。
+                    ensure_foreground(info.hwnd, timeout_s=1.0)
+                    time.sleep(0.1)
+                    keyboard.press("w", hold_ms=40)
+                    time.sleep(0.09)
+                    keyboard.press("w", hold_ms=40)
+                    time.sleep(0.09)
+                    keyboard.key_down("w")
+                    log("dash done (疾跑 + 按住 W)")
+                    continue
+
+                if action == "takeoff":
+                    # 大轻功完整起手，照抄已验证脚本 tools/anjian_daxinggong.q 的节奏：
+                    # 双击W → 纵跃 → 二三段 → Shift进二级 → 二段 → 平飞(T3)。
+                    # 必须原子执行，否则每个命令的 ensure_foreground+轮询会把间隔拉长、双击废掉。
+                    ensure_foreground(info.hwnd, timeout_s=1.0)
+                    time.sleep(0.1)
+                    keyboard.press("w", hold_ms=40)
+                    time.sleep(0.09)
+                    keyboard.press("w", hold_ms=40)
+                    time.sleep(0.09)
+                    keyboard.key_down("w")   # 之后一直按住，直到 descend/客户端 key_up
+                    time.sleep(0.15)
+                    keyboard.press("space", hold_ms=40)   # 纵跃 S2
+                    time.sleep(0.24)
+                    keyboard.press("space", hold_ms=40)   # S3
+                    time.sleep(0.26)
+                    keyboard.press("space", hold_ms=40)   # S4
+                    time.sleep(0.22)
+                    # tier=2 才继续进二级到平飞（长距离）；tier=1 停在四段，自然滑翔降落
+                    if int(command.get("tier", 1)) >= 2:
+                        keyboard.press("shift", hold_ms=40)   # 进二级 T1
+                        time.sleep(0.35)
+                        keyboard.press("space", hold_ms=40)   # T2
+                        time.sleep(0.35)
+                        keyboard.press("space", hold_ms=40)   # T3 平飞
+                        log("takeoff done (平飞)")
+                    else:
+                        log("takeoff done (一级四段)")
+                    continue
+
+                if action == "descend":
+                    # 大轻功降落：T4 大提升 → Shift 进 T5 大幅降落 → 松 W
+                    ensure_foreground(info.hwnd, timeout_s=1.0)
+                    keyboard.press("space", hold_ms=40)   # T4
+                    time.sleep(0.5)
+                    keyboard.press("shift", hold_ms=40)   # T5 大幅降落
+                    time.sleep(0.4)
+                    keyboard.key_up("w")
+                    log("descend done")
+                    continue
+
+                if action == "turn":
+                    # 转向必须走 Interception 驱动（SendInput/PS2 都驱动不了剑三相机）。
+                    # 右键拖动会带动角色朝向；左键只转视角，不改朝向。
+                    pixels = int(command.get("pixels", 0))
+                    try:
+                        if mouse is None:
+                            from jx3auto.core.interception_mouse import InterceptionMouse
+
+                            mouse = InterceptionMouse()
+                            mouse.open()
+                        ensure_foreground(info.hwnd, timeout_s=1.0)
+                        mouse.right_drag(pixels, steps=max(6, min(30, abs(pixels) // 12 + 6)))
+                        log(f"turn {pixels}px 前台={ctypes.windll.user32.GetForegroundWindow() == info.hwnd}")
+                    except Exception as error:  # noqa: BLE001 - 驱动缺失时不要拖垮服务
+                        log(f"turn 失败: {error}")
+                    continue
+
+                if action == "record":
+                    # 在这个「已经提权」的进程里拉起录制器：中间不再弹 UAC、不抢焦点
+                    import subprocess
+
+                    seconds = int(command.get("seconds", 300))
+                    countdown = int(command.get("countdown", 6))
+                    out = command.get("out") or str(ROOT / "data" / "flights" / time.strftime("run_%H%M%S"))
+                    ensure_foreground(info.hwnd, timeout_s=1.5)
+                    time.sleep(0.5)
+                    subprocess.Popen(
+                        [
+                            sys.executable,
+                            str(ROOT / "tools" / "flight_record_task.py"),
+                            "--seconds",
+                            str(seconds),
+                            "--countdown",
+                            str(countdown),
+                            "--fast",
+                            "--quest",
+                            "--wait-window",
+                            "5",
+                            "--out",
+                            out,
+                        ],
+                        cwd=str(ROOT),
+                        creationflags=0x08000000,  # CREATE_NO_WINDOW
+                        # 录制器的 stdout/stderr 落到文件：无窗口 spawn 出错时完全看不见，
+                        # 2026-11-24 就因此查不出「坐标一条没录」的原因
+                        stdout=open(ROOT / "debug" / "record_task.log", "a", encoding="utf-8"),
+                        stderr=subprocess.STDOUT,
+                    )
+                    log(f"record start {seconds}s -> {out}")
+                    continue
+
+                # 每次按键前都把游戏拉回前台：用项目里的 ensure_foreground，
+                # 它用 AttachThreadInput，比裸 SetForegroundWindow 可靠
+                ok_fg = ensure_foreground(info.hwnd, timeout_s=1.0)
+                time.sleep(0.05)
+                try:
+                    if action == "down":
+                        keyboard.key_down(key)
+                    elif action == "up":
+                        keyboard.key_up(key)
+                    else:
+                        keyboard.press(key, hold_ms=int(command.get("hold_ms", 50)))
+                    log(f"{action} {key} 激活={ok_fg} 前台={ctypes.windll.user32.GetForegroundWindow() == info.hwnd}")
+                except Exception as error:  # noqa: BLE001
+                    log(f"{action} {key} 失败: {error}")
+        time.sleep(0.03)
+
+    keyboard.close()
+    log("服务结束")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

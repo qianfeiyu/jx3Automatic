@@ -1,0 +1,209 @@
+﻿window:
+  # 标题包含任意一个即可（不区分大小写）
+  title_contains:
+    - "剑网3"
+    - "剑侠情缘"
+    - "JX3Client"
+  # 进程名，可带或不带 .exe；找不到标题时用
+  process_names:
+    - "JX3Client.exe"
+  # 客户区小于这个尺寸的窗口忽略
+  min_client_size: [800, 600]
+
+input:
+  move_settle_ms: 120
+  click_hold_ms: 60
+  restore_cursor: true
+
+# 通用键盘注入：PS/2 端口（等效按键精灵硬件模拟，绕过剑三的注入过滤）
+# 首次加载 inpoutx64.dll 需要管理员（自动装签名驱动），之后普通进程即可使用
+keyboard:
+  backend: ps2
+  dll: tools/inpout/x64/inpoutx64.dll
+  use_d2: true
+
+# 登录后的模态弹窗（热点推送等），跨功能共用：开着会吞掉主界面点击
+popups:
+  template: popups/close
+  threshold: 0.82
+  retries: 2
+  wait_s: 1.2
+
+# ---------------------------------------------------------------------------
+# 功能模块：神行千里传送（技能栏图标 → 世界地图 → 地区 → 卡片 → 传送点 → 读条）
+# 坐标均为客户区坐标（2560x1351 布局）
+# ---------------------------------------------------------------------------
+shenxing:
+  # 技能栏第一个图标（神行千里）
+  icon: [1638, 1196]
+  # 左上搜索框 / 搜索建议第一项（2026-10-31 按新赛季面板重新量）
+  search_box: [640, 89]
+  suggestion: [640, 132]
+  # 面板标题模板（「神行足迹」）
+  panel_template: shenxing/panel_title
+  panel_threshold: 0.85
+  panel_timeout_s: 6.0
+  type_delay_ms: 80
+  suggest_wait_s: 1.2
+  after_suggest_s: 1.5
+  # 阵营争夺区确认框的「确定」
+  confirm_template: shenxing/confirm_ok
+  confirm_threshold: 0.85
+  confirm_wait_s: 1.2
+  # 神行千里冷却时弹的「消耗并神行」重置界面：命中就结束流程，不消耗道具
+  consume_template: shenxing/consume_ok
+  after_point_s: 1.2
+  cast_s: 10
+  # 读条结束后的等待：同地图传送没有过图界面，跨地图要加载，留足余量
+  after_cast_s: 8.0
+  default: 纯阳
+  destinations:
+    纯阳:
+      name: 纯阳·太极广场
+      search: 纯阳
+      teleport_point: [1028, 961]  # 纯阳地图上的「太极广场」
+
+# ---------------------------------------------------------------------------
+# 功能模块：花萼楼每日签到
+# ---------------------------------------------------------------------------
+huaelou:
+  # 右上角灯笼图标（客户区坐标，2560x1351 布局）
+  entry_x: 2250
+  entry_y: 62
+  # 点灯笼有时第一下会被窗口焦点吃掉，失败重试
+  entry_retries: 2
+  title_template: huaelou/huaelou_title
+  # 签筒（2026-10-25 重裁：旧模板只匹配到 0.769）
+  draw_template: huaelou/draw_box
+  result_template: huaelou/result
+  close_template: huaelou/close
+  # 已签到状态：签筒会被「运签展示」替代，用签牌下端（无文字）判断
+  signed_template: huaelou/signed
+  signed_threshold: 0.85
+  signed_region: [480, 300, 260, 240]
+  # 签筒模板未命中时的兜底：标题中心 + 偏移
+  draw_offset: [557, 423]
+  # 关闭按钮在「标题中心」的相对搜索区，避免误点其他 X
+  close_region: [1100, -90, 360, 140]
+  entry_wait_s: 2.5
+  entry_timeout_s: 5.0
+  result_timeout_s: 8.0
+  draw_wait_s: 0.8
+  close_wait_s: 1.0
+  threshold: 0.85
+  draw_threshold: 0.80
+  close_threshold: 0.80
+  click_result: true
+  click_close: true
+  # 关闭按钮没命中时用 ESC 兜底
+  close_fallback_esc: true
+  dry_run: false
+
+# ---------------------------------------------------------------------------
+# 功能模块：自动获取茶饼（红尘侠影 → 每日茶饼）
+# ---------------------------------------------------------------------------
+chabing:
+  # 打开红尘侠影：鼠标悬浮右下角「角色」图标 → 弹出菜单 → 点「红尘侠影」
+  # HUD 入口图标（客户区坐标，2560x1351 布局）
+  open_hover: [2140, 1301]
+  # 菜单里「红尘侠影」那一行的模板（对着 01_menu.png 裁）
+  menu_template: chabing/menu_item
+  # 面板是否还开着：用「江湖侠客」标签判断（按钮文字会变）
+  panel_template: chabing/panel_marker
+  # 已领取状态：「今日已领」
+  claimed_template: chabing/claimed
+  # 面板右上角 X（客户区坐标）
+  close_click: [2510, 28]
+  menu_wait_s: 1.2
+  # 备用：入口模板 / 固定坐标点击
+  open_template: ""
+  open_click: null
+  hotkey: ctrl+c
+  icon_template: chabing/daily_button
+  threshold: 0.85
+  # 面板顶栏「每日茶饼」按钮：茶饼图标相对模板左上角的偏移
+  icon_offset: [25, 24]
+  # 调用前的随机等待上限（秒）：别和签到等动作连得太快
+  pre_delay_s: 5.0
+  open_wait_s: 1.5
+  open_timeout_s: 4.0
+  claim_wait_s: 1.5
+  close_wait_s: 1.0
+  close_tries: 3
+  dry_run: false
+
+# ---------------------------------------------------------------------------
+# 功能模块：启动游戏并登录（启动器 → 加载 → 登录 → 选角 → 进世界）
+# 账号密码请写 config.local.yaml（不进版本库），这里留空
+# ---------------------------------------------------------------------------
+login:
+  account: ""
+  password: ""
+  # 你的角色名；建议写进 config.local.yaml（不进版本库）
+  character: ""
+  launcher_exe: "E:\\SeasunGame\\SeasunGame.exe"
+  launcher_title: 剑网3系列启动器
+  expect_client: [2560, 1351]
+  threshold: 0.85
+  # 背景会变的界面单独放宽（登录页背景图不定时更换）
+  template_thresholds:
+    login_form: 0.72
+    hud: 0.80
+  templates:
+    start_button: login/start_button
+    # 更新中文案还没截到，留空即视为「不是更新中」
+    updating: ""
+    login_form: login/login_form
+    enter_game: login/enter_game
+    hud: login/hud_lantern
+    already_online: ""
+    disconnected: ""
+    maintenance: ""
+  # 登录页密码框（客户区矩形 x,y,w,h）与「登录」按钮坐标（背景会变，点击用坐标更稳）
+  password_field: [1115, 614, 348, 32]
+  login_button: [1307, 715]
+  # 选角页底部「进入游戏」按钮（客户区坐标，2560x1351 布局）
+  # 模板匹配失败时的坐标兜底（2026-10-31 新赛季改版后实测：按钮移到下方居中，约 (1265,1296)）
+  enter_game_button: [1265, 1296]
+  timeouts:
+    launcher_s: 120
+    queue_s: 120
+    loading_s: 180
+  max_run_s: 420
+  poll_s: 1.0
+  update_poll_s: 2.0
+  after_start_s: 3.0
+  after_login_s: 4.0
+  key_delay_ms: 60
+  clear_backspaces: 40
+  dry_run: false
+
+
+
+# ---------------------------------------------------------------------------
+# 大轻功学习：示教采集 / 阶段标注 / 训练（详见 docs/flight/README.md）
+# ---------------------------------------------------------------------------
+flight:
+  # 采集帧率（320×180 缩略图）与条带高度（原分辨率，切阶段模板用）
+  # 480 是为了把 HUD 以下的中上部也框进来——阶段字不在最顶上
+  fps: 10
+  strip_height: 480
+  # 阶段字的位置 [x0, y0, x1, y1]（客户区，2560x1351）。界面是「逍遥游·鹤意二段」
+  # 字在屏幕中上方，实测 x 1146-1418 / y 378-410
+  # 阶段字紧凑框 (x0, y0, x1, y1)：原来的 1120,355,1470,435 太宽，OCR 会整体读失败
+  stage_region: [1140, 392, 1560, 445]
+  # 阶段模板目录（s1_*.png = 逍遥游 / s2_*.png = 鹤意 / s3_*.png = 疾跑纵跃）
+  stage_templates: templates/flight/stage
+  # 官方 Lua 插件把坐标写到这两个位置之一；填了就按顺序读
+  coord_file: ""
+  coord_log: ""
+  # 第三通道：截屏读界面上「当前位置」的坐标文字（茗伊：系统 → 信息显示 → 打开当前位置）
+  # region 是文字框的客户区矩形 [x, y, w, h]（2560x1351）；留空 = 不启用
+  coord_screen:
+    # 精确框由「检测模式」在运行时锁定，不再写死 region（写死的大框会把旁边的
+    # 倒计时文字一起框进去，导致只识别模式漏位）
+    # scale 要 ≥3：2 倍时 z 的最后一位会漏（1159424 读成 115942）
+    scale: 4.0
+  data_dir: data/flights
+
+

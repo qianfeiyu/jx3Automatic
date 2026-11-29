@@ -1,0 +1,6 @@
+# 本地私密配置：叠加在 config.yaml 之上，不进版本库
+# 复制成 config.local.yaml 后填写
+login:
+  account: "你的手机号"
+  password: "你的密码"
+  character: 角色名

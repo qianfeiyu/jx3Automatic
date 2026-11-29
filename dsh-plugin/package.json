@@ -1,0 +1,16 @@
+{
+  "name": "dsh-jx3-auto",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "description": "JX3 花萼楼 daily sign-in tools backed by an elevated Windows scheduled task",
+  "engines": {
+    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

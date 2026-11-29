@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+debug/
+config.local.yaml
+# 角色模板是你自己角色的截图，不进库
+templates/login/characters/*.png
+# 录制数据太大不进库，但目标点表是运行必需的
+data/*
+!data/quest_targets.json
+.superpowers/

@@ -1,0 +1,408 @@
+"""路线回放：把录下来的「真实按键时间线」重放一遍。
+
+为什么走这条路（2026-11-24 结论）：
+  靠截图读段位再补按键，一次循环要两次 OCR（0.3~0.5 秒），而大轻功的节奏是
+  双击 W 间隔 90 毫秒、纵跃间隔两三百毫秒——反应速度根本追不上，人只能在地上
+  反复起跳。所以改成「录一次、放一次」：真人按键的时序由提权服务原子执行，
+  客户端只负责起点校验和运行中的轨迹监督。
+
+数据来源：tools/flight_record_task.py 录出来的 keys.jsonl / coords.jsonl
+  keys.jsonl:   {"t": 1794497628.089, "key": "w", "down": true}
+  coords.jsonl: {"x": 7485, "y": 6770, "z": 1191191, "ts": 1794497631.152}
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+# 回放/监督的默认参数
+START_TOLERANCE_UNITS = 1300.0   # 起点校验：20 尺以内才算「站在同一起跑线」
+DEVIATION_LIMIT_UNITS = 4000.0   # 运行中偏离录制轨迹超过 60 尺就中止
+MAX_TIMELINE_SECONDS = 180.0     # 一条路线最长回放 3 分钟
+MIN_EVENTS = 4                   # 少于这么多次按键的录制不当作路线
+
+
+def load_events(path: Path | str) -> list[dict]:
+    """读 keys.jsonl，按时间排序。"""
+    rows: list[dict] = []
+    for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        key = str(row.get("key", "")).strip()
+        if not key or "t" not in row:
+            continue
+        rows.append({"t": float(row["t"]), "key": key, "down": bool(row.get("down", True))})
+    rows.sort(key=lambda row: row["t"])
+    return rows
+
+
+def build_timeline(
+    events: list[dict], *, base: float | None = None, max_seconds: float = MAX_TIMELINE_SECONDS
+) -> list[dict]:
+    """把绝对时间戳的按键事件转成相对时间线。
+
+    base 是时间线的零点：**必须和轨迹用同一个零点**（录制开始时刻），
+    否则「剪掉开头 N 秒」会把轨迹和按键剪错位（2026-11-25 踩过：
+    轨迹从录制开始算、按键从第一个按键算，差 7 秒，结果把起手按键剪掉了）。
+    不传时退回「第一个按键」为 0（旧行为，只适合不做剪切的场景）。
+    """
+    if not events:
+        return []
+    t0 = base if base is not None else events[0]["t"]
+    timeline: list[dict] = []
+    for row in events:
+        dt = row["t"] - t0
+        if dt > max_seconds:
+            break
+        timeline.append({"dt": round(max(0.0, dt), 3), "key": row["key"], "down": row["down"]})
+    return timeline
+
+
+def timeline_duration(timeline: list[dict]) -> float:
+    return timeline[-1]["dt"] if timeline else 0.0
+
+
+def held_keys(timeline: list[dict]) -> list[str]:
+    """时间线跑完时仍然按着的键（回放结束必须补 key_up，否则角色会一直跑）。"""
+    state: dict[str, bool] = {}
+    for row in timeline:
+        state[row["key"]] = row["down"]
+    return [key for key, down in state.items() if down]
+
+
+def load_track(path: Path | str) -> list[tuple[float, float, float]]:
+    """读 coords.jsonl，返回 [(相对秒, x, y), ...]，首条为 0 秒。"""
+    raw: list[tuple[float, float, float]] = []
+    for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+            raw.append((float(row["ts"]), float(row["x"]), float(row["y"])))
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            continue
+    raw.sort(key=lambda item: item[0])
+    # 丢掉明显超出世界范围的读数（x/y 只有 5 位；6 位基本是地图编号粘位）
+    raw = [item for item in raw if 1_000 <= item[1] <= 99_999 and 1_000 <= item[2] <= 99_999]
+    if not raw:
+        return []
+    # 丢掉「不可能」的跳变：录制器把 OCR 原样写进文件，偶尔会把地图编号的 1 粘到 x 上
+    # （76124 → 176124，一次偏 10 万单位）。按 6000 单位/秒 + 3000 余量做闸门。
+    # 锚点不能直接取第一个点：它本身可能就是那个坏值（176124 vs 76124），
+    # 之后所有正常点都会被它挡掉。用前几个点的中位数当锚。
+    head = raw[: min(5, len(raw))]
+    anchor_x = sorted(p[1] for p in head)[len(head) // 2]
+    anchor_y = sorted(p[2] for p in head)[len(head) // 2]
+    cleaned: list[tuple[float, float, float]] = []
+    anchor_index = 0
+    for index, row in enumerate(raw):
+        if math.hypot(row[1] - anchor_x, row[2] - anchor_y) <= 6000.0:
+            cleaned.append(row)
+            anchor_index = index
+            break
+    if not cleaned:
+        cleaned = [raw[0]]
+    for t, x, y in raw[anchor_index + 1:]:
+        pt, px, py = cleaned[-1]
+        dt = max(0.05, min(3.0, t - pt))
+        if math.hypot(x - px, y - py) > 3000.0 + 6000.0 * dt:
+            continue
+        cleaned.append((t, x, y))
+    t0 = cleaned[0][0]
+    return [(max(0.0, t - t0), x, y) for t, x, y in cleaned]
+
+
+def expected_position(track: list[tuple[float, float, float]], seconds: float) -> tuple[float, float] | None:
+    """按时间在录制轨迹里插值出「此刻应该在的位置」。"""
+    if not track:
+        return None
+    if seconds <= track[0][0]:
+        return track[0][1], track[0][2]
+    if seconds >= track[-1][0]:
+        return track[-1][1], track[-1][2]
+    for index in range(1, len(track)):
+        t0, x0, y0 = track[index - 1]
+        t1, x1, y1 = track[index]
+        if t0 <= seconds <= t1:
+            span = t1 - t0
+            ratio = 0.0 if span <= 0 else (seconds - t0) / span
+            return x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio
+    return track[-1][1], track[-1][2]
+
+
+def distance(ax: float, ay: float, bx: float, by: float) -> float:
+    return ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
+
+
+def start_ok(current: tuple[float, float] | None, track: list[tuple[float, float, float]],
+             tolerance: float = START_TOLERANCE_UNITS) -> tuple[bool, float | None]:
+    """角色是不是站在录制起点附近。返回 (是否通过, 距离)。"""
+    if current is None or not track:
+        return False, None
+    gap = distance(current[0], current[1], track[0][1], track[0][2])
+    return gap <= tolerance, gap
+
+
+def load_route(route_dir: Path | str) -> dict:
+    """读一个录制目录，返回 {events, timeline, track, duration}。"""
+    route = Path(route_dir)
+    events = load_events(route / "keys.jsonl")
+    # 轨迹的绝对零点 = 录制开始时刻；时间线要和它对齐
+    base: float | None = None
+    try:
+        for line in (route / "coords.jsonl").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.strip():
+                base = float(json.loads(line)["ts"])
+                break
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        base = None
+    timeline = build_timeline(events, base=base)
+    track = load_track(route / "coords.jsonl")
+    return {
+        "dir": str(route),
+        "events": events,
+        "timeline": timeline,
+        "track": track,
+        "duration": timeline_duration(timeline),
+        "held": held_keys(timeline),
+        "usable": len(timeline) >= MIN_EVENTS and bool(track),
+    }
+
+
+def initial_bearing(
+    track: list[tuple[float, float, float]], min_move: float = 200.0, settle_seconds: float = 4.0
+) -> float | None:
+    """录制路线的「起飞朝向」（罗盘方位：0=北，顺时针）。
+
+    注意不能只看「第一次位移」：大轻功起手是纵跃，那一下的横向分量会把方位带偏。
+    2026-11-25 实测：按首次位移算出来 244°，而 10s 后真实平飞方向是 225~233°，
+    差 15~19°——主人一眼就看出「起飞偏了 15 度」。
+    做法：起飞后等 1 秒，再取 settle_seconds 内的净位移方向。
+    """
+    if len(track) < 3:
+        return None
+    start = find_takeoff(track) or 0.0
+
+    def pos_at(seconds: float) -> tuple[float, float] | None:
+        if seconds <= track[0][0]:
+            return track[0][1], track[0][2]
+        for index in range(1, len(track)):
+            t0, x0, y0 = track[index - 1]
+            t1, x1, y1 = track[index]
+            if t0 <= seconds <= t1:
+                span = t1 - t0
+                ratio = 0.0 if span <= 0 else (seconds - t0) / span
+                return x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio
+        return track[-1][1], track[-1][2]
+
+    p1 = pos_at(start + 1.0)
+    p2 = pos_at(start + 1.0 + settle_seconds)
+    if p1 is None or p2 is None:
+        return None
+    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+    if math.hypot(dx, dy) < min_move:
+        return None
+    return (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
+
+
+def distance_to_path(x: float, y: float, track: list[tuple[float, float, float]]) -> float:
+    """点到整条航线的最短距离（横向偏离）。
+
+    为什么不用「同一时刻该在的位置」做监督：回放的速度总会差一点点，
+    沿航线的滞后会被算成偏离（2026-11-25 实测：0.2° 对齐也报 65 尺偏航）。
+    真正要防的是「飞到航线外面去」，所以比的是到折线的垂距。
+    """
+    if not track:
+        return float("inf")
+    best = float("inf")
+    if len(track) == 1:
+        return distance(x, y, track[0][1], track[0][2])
+    for index in range(1, len(track)):
+        _t0, x0, y0 = track[index - 1]
+        _t1, x1, y1 = track[index]
+        dx, dy = x1 - x0, y1 - y0
+        length_sq = dx * dx + dy * dy
+        if length_sq <= 1e-9:
+            gap = distance(x, y, x0, y0)
+        else:
+            proj = ((x - x0) * dx + (y - y0) * dy) / length_sq
+            proj = max(0.0, min(1.0, proj))
+            gap = distance(x, y, x0 + proj * dx, y0 + proj * dy)
+        if gap < best:
+            best = gap
+    return best
+
+
+# ---- 自动剪切：从「真正起飞那一刻」开始 ----
+TAKEOFF_SPEED_UNITS = 900.0   # 一帧间隔内超过这个速度才算「在动」（≈14 尺/秒）
+
+
+def find_takeoff(track: list[tuple[float, float, float]], speed: float = TAKEOFF_SPEED_UNITS) -> float | None:
+    """在轨迹里找「开始持续移动」的时刻（相对秒）。
+
+    用途：录制时主人先站着不动、过一会儿才起飞，前面那段静止不该算进路线。
+    做法：逐点算瞬时速度，连续两次超过阈值才算真的起飞（避免坐标抖动误判）。
+    返回 None 表示整条轨迹基本没动。
+    """
+    if len(track) < 3:
+        return None
+    hits = 0
+    for index in range(1, len(track)):
+        t0, x0, y0 = track[index - 1]
+        t1, x1, y1 = track[index]
+        dt = t1 - t0
+        if dt <= 0:
+            continue
+        now_speed = math.hypot(x1 - x0, y1 - y0) / dt
+        if now_speed >= speed:
+            hits += 1
+            if hits >= 2:
+                return max(0.0, t1 - 0.6)   # 往前留 0.6 秒，保住起手的按键
+        else:
+            hits = 0
+    return None
+
+
+def trim_route(route: dict, start_seconds: float) -> dict:
+    """把路线剪到从 start_seconds 开始（时间线、轨迹一起平移）。"""
+    if start_seconds <= 0:
+        return route
+    timeline = [dict(row, dt=round(max(0.0, row["dt"] - start_seconds), 3))
+                for row in route["timeline"] if row["dt"] >= start_seconds]
+    track = [(max(0.0, t - start_seconds), x, y) for t, x, y in route["track"] if t >= start_seconds]
+    return dict(route, timeline=timeline, track=track, duration=timeline_duration(timeline),
+                held=held_keys(timeline))
+
+
+def bearing_between(from_xy: tuple[float, float], to_xy: tuple[float, float]) -> float:
+    """两点之间的罗盘方位（0=北，顺时针）。"""
+    dx = to_xy[0] - from_xy[0]
+    dy = to_xy[1] - from_xy[1]
+    return (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
+
+
+def aim_point(
+    track: list[tuple[float, float, float]], elapsed: float, ahead_seconds: float = 3.0
+) -> tuple[float, float] | None:
+    """回放纠偏时「该朝哪个点飞」。
+
+    取「当前时刻 + ahead_seconds」在录制航线上的位置：朝一个稍靠前的点飞，
+    比朝「此刻应在的位置」飞更稳（后者在落后时会让你原地打转）。
+    """
+    if not track:
+        return None
+    return expected_position(track, elapsed + ahead_seconds)
+
+
+def held_at(timeline: list[dict], seconds: float) -> set[str]:
+    """时间线上「某一时刻正被按住」的键。
+
+    纠偏要用它：主人录的路线里有几段是松开 W 滑行的，滑行时转向不会真正改朝向
+    （要按一次空格重新进轻功才会调整），那种时刻纠偏会把后面的空格时机搞乱。
+    """
+    state: dict[str, bool] = {}
+    for row in timeline:
+        if row["dt"] > seconds:
+            break
+        state[row["key"]] = bool(row["down"])
+    return {key for key, down in state.items() if down}
+
+
+def sanitize_timeline(timeline: list[dict]) -> tuple[list[dict], int]:
+    """剔除「W 没按住时按空格」的事件。
+
+    为什么必须剔：录制里主人滑行后想重新进轻功会按一下空格，但回放时这一下
+    会触发大提升/纵跃，角色直接窜出去再掉下来——2026-11-25 差点摔死就是这两下。
+    返回 (清洗后的时间线, 剔掉的事件数)。
+    """
+    clean: list[dict] = []
+    dropped = 0
+    for row in timeline:
+        if row["key"] == "space" and "w" not in held_at(clean, row["dt"]):
+            dropped += 1
+            continue
+        clean.append(row)
+    return clean, dropped
+
+
+def correction_angle(
+    current_xy: tuple[float, float],
+    heading: float,
+    track: list[tuple[float, float, float]],
+    elapsed: float,
+    ahead_seconds: float = 3.0,
+) -> float | None:
+    """回放中需要转多少度（正=向右）。不需要或算不出时返回 None。
+
+    朝「当前进度 + ahead_seconds」的航线点算方位，再和当前朝向比——
+    朝前方的点飞不会因为落后而原地打转。
+    """
+    aim = aim_point(track, elapsed, ahead_seconds)
+    if aim is None:
+        return None
+    want = bearing_between(current_xy, aim)
+    return (want - heading + 180.0) % 360.0 - 180.0
+
+
+def trim_tail(route: dict, seconds: float) -> dict:
+    """裁掉时间线末尾 N 秒。
+
+    录制常常在落地后又站了一会儿（等提示音、看结果），那段对回放没意义，
+    白等几秒。裁掉后回放会正好在落地前后结束。
+    """
+    if seconds <= 0:
+        return route
+    end = max(0.0, route["duration"] - seconds)
+    timeline = [dict(row) for row in route["timeline"] if row["dt"] <= end]
+    track = [point for point in route["track"] if point[0] <= end]
+    # 裁完不能留下「还按着」的键：否则回放结束那一刻角色还在按 W 跑，
+    # 而我们又会在收尾松键——中间那段动作就是不可控的（实测裁出过 'w' 未松）。
+    leftover = held_keys(timeline)
+    for key in sorted(leftover):
+        timeline.append({"dt": round(timeline_duration(timeline) + 0.01, 3), "key": key, "down": False})
+    return dict(route, timeline=timeline, track=track,
+                duration=timeline_duration(timeline), held=held_keys(timeline))
+
+
+# 空中纠偏的按键时长：宁少不多
+INJECT_RATE = 300.0      # 保守假设的转向速率（实测 200~450 度/秒）
+INJECT_GAIN = 0.5        # 只纠正一半误差，剩下的下一拍再说（避免一次转飞）
+INJECT_MIN_MS = 22
+INJECT_MAX_MS = 80       # 单次最多 80ms（≈24°，再大就猛了）
+
+
+def inject_hold(diff_deg: float, rate: float = INJECT_RATE, gain: float = INJECT_GAIN) -> int:
+    """把「需要转多少度」换成一次注入的按键毫秒数。
+
+    2026-11-26 主人反馈「空中纠偏一次性转太多」——原因是按 |diff|/350 全量补偿
+    且连续注入没有间隔。现在只补偿一半、单次封顶 80ms。
+    """
+    want = abs(diff_deg) * gain
+    ms = int(round(want / rate * 1000.0))
+    return max(INJECT_MIN_MS, min(INJECT_MAX_MS, ms))
+
+
+def arrival_time(track: list[tuple[float, float, float]], tol: float = 200.0) -> float | None:
+    """「到达终点」的时刻：最后一次进入终点附近之后就没再离开过的时间点。
+
+    用途：录制常常在落地后又走几步、站一会儿，那些对回放没意义。
+    比固定裁 N 秒可靠——每段的地面时间长度不一样。
+    """
+    if not track:
+        return None
+    ex, ey = track[-1][1], track[-1][2]
+    # 从后往前找连续「在终点附近」的起点
+    index = len(track) - 1
+    while index > 0 and math.hypot(track[index - 1][1] - ex, track[index - 1][2] - ey) <= tol:
+        index -= 1
+    if math.hypot(track[index][1] - ex, track[index][2] - ey) > tol:
+        return None
+    return track[index][0]
