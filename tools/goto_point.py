@@ -46,6 +46,7 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=14)
     parser.add_argument("--key", default="f", help="到达后按的交互键")
     parser.add_argument("--no-interact", action="store_true")
+    parser.add_argument("--via", default="", help="直走不通时先绕的中间点名（例如墙上缺口）")
     args = parser.parse_args()
 
     target = load_targets().get("targets", {}).get(args.target)
@@ -89,97 +90,112 @@ def main() -> int:
         return (values[len(values) // 2] + arrow_to_compass) % 360.0
 
     tx, ty = float(target["x"]), float(target["y"])
-    prev_xy: tuple[int, int] | None = None
-    stuck = 0
-    escape_count = 0
-    print(f"目标「{args.target}」({tx:.0f}, {ty:.0f})，进 {args.stop_units:.0f} 单位内按 {args.key}")
-
-    # 采样失败不计回合：截屏坐标通道约 5% 读不到，飞行后更多。
-    # 原来「读不到就 continue」会把回合耗光（实测 16 轮里 6 轮白花），
-    # 所以这里用「有效回合」计步，另外给采样总次数一个上限防止死循环。
-    round_index = 0
-    attempts = 0
-    max_attempts = args.rounds * 4
     from jx3auto.features.death import is_downed
 
-    while round_index < args.rounds and attempts < max_attempts:
-        attempts += 1
-        # 先确认人还站着：倒地时坐标照样能读，但按什么都不会动，
-        # 不检查的话只会看到「连续两步没转动」（2026-11-29 真实踩坑）
-        if is_downed(grab()):
-            print("角色倒地（重伤），先原地疗伤再来")
-            return 3
-        here = coords()
-        if here is None:
-            print(f"  读不到坐标，重试（第 {attempts} 次采样）")
-            time.sleep(0.1)
-            continue
-        round_index += 1
-        dx, dy = tx - here.x, ty - here.y
-        dh = math.hypot(dx, dy)
-        # 罗盘方位 = 90 - 世界角（镜像映射）：实测 朝北 → dy>0、朝东 → dx>0，
-        # 两个样本联立只能得出反射关系，不是旋转。用旋转模型会出现“一个方向对、另一个方向反”。
-        bearing = (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
-        now_heading = heading()
-        diff = None if now_heading is None else normalize(bearing - now_heading)
-        print(
-            f"  第 {round_index} 轮：距离 {dh:.0f} 单位（约 {dh / 63:.1f} 尺）"
-            f" 目标方位 {bearing:.0f}"
-            + ("" if diff is None else f" 朝向 {now_heading:.0f} 差 {diff:+.0f}")
-        )
+    def walk_to(goal_x: float, goal_y: float, rounds: int, stop_units: float,
+                label: str, interact: bool = True) -> int:
+        """朝一个点走；返回 0=到了、3=轮次尽、4=倒地。"""
+        prev_xy: tuple[int, int] | None = None
+        stuck = 0
+        escape_count = 0
+        # 采样失败不计回合：截屏坐标通道约 5% 读不到，飞行后更多。
+        # 所以用「有效回合」计步，另外给采样总次数一个上限防止死循环。
+        round_index = 0
+        attempts = 0
+        max_attempts = rounds * 4
 
-        if dh <= args.stop_units:
-            print("已进入交互范围")
-            if not args.no_interact:
-                keys.press(args.key, hold_ms=60)
-                print(f"已按 {args.key}")
-            return 0
+        while round_index < rounds and attempts < max_attempts:
+            attempts += 1
+            # 先确认人还站着：倒地时坐标照样能读，但按什么都不会动
+            if is_downed(grab()):
+                print("角色倒地（重伤），先原地疗伤再来")
+                return 4
+            here = coords()
+            if here is None:
+                print(f"  读不到坐标，重试（第 {attempts} 次采样）")
+                time.sleep(0.1)
+                continue
+            round_index += 1
+            dx, dy = goal_x - here.x, goal_y - here.y
+            dh = math.hypot(dx, dy)
+            # 罗盘方位 = 90 - 世界角（镜像映射）：实测 朝北 → dy>0、朝东 → dx>0
+            bearing = (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
+            now_heading = heading()
+            diff = None if now_heading is None else normalize(bearing - now_heading)
+            print(
+                f"  第 {round_index} 轮：距离 {dh:.0f} 单位（约 {dh / 63:.1f} 尺）"
+                f" 目标方位 {bearing:.0f}"
+                + ("" if diff is None else f" 朝向 {now_heading:.0f} 差 {diff:+.0f}")
+            )
 
-        if diff is not None and abs(diff) > TURN_THRESHOLD:
-            # 闭环小步转：开环按毫秒算会转过头（实测同一条命令能差 ±50%）
-            align_bearing(bearing, heading, keys, tol=TURN_THRESHOLD, rounds=4)
-            continue
+            if dh <= stop_units:
+                print("已进入交互范围")
+                if interact and not args.no_interact:
+                    keys.press(args.key, hold_ms=60)
+                    print(f"已按 {args.key}")
+                return 0
 
-        # 卡住判定：看**坐标有没有变化**，而不是看距离——绕圈时距离会漂，
-        # 但那不代表被挡住；真正卡住是“一步都没挪”。
-        moved = 0.0
-        if prev_xy is not None:
-            moved = math.hypot(here.x - prev_xy[0], here.y - prev_xy[1])
-        prev_xy = (here.x, here.y)
-        if moved < 12 and round_index > 1:
-            stuck += 1
-        else:
-            stuck = 0
+            if diff is not None and abs(diff) > TURN_THRESHOLD:
+                align_bearing(bearing, heading, keys, tol=TURN_THRESHOLD, rounds=4)
+                continue
 
-        if stuck >= 1:
-            escape_count += 1
-            sign = 1 if escape_count % 2 else -1
-            if escape_count % 3 == 1:
-                print(f"     撞住了（位移 {moved:.0f}）→ 先退一步")
-                keys.key_down("s")
-                time.sleep(0.7)
-                keys.key_up("s")
+            # 卡住判定：看坐标有没有变化，而不是看距离
+            moved = 0.0
+            if prev_xy is not None:
+                moved = math.hypot(here.x - prev_xy[0], here.y - prev_xy[1])
+            prev_xy = (here.x, here.y)
+            if moved < 12 and round_index > 1:
+                stuck += 1
             else:
-                print(f"     还挡着 → 侧移 {sign * 55:+d} 度绕开")
-                keys.turn_key(turn_key_for(sign * 55), deg_to_ms(55))
-                time.sleep(0.3)
-                keys.key_down("w")
-                time.sleep(1.0)
-                keys.key_up("w")
-            if stuck >= 3:
-                print("     连续卡住，重新对准目标")
                 stuck = 0
-            time.sleep(0.35)
-            continue
 
-        walk = min(MAX_WALK, max(0.15, (dh - args.stop_units) / UNITS_PER_SECOND))
-        keys.key_down("w")
-        time.sleep(walk)
-        keys.key_up("w")
-        time.sleep(0.3)
+            if stuck >= 1:
+                escape_count += 1
+                sign = 1 if escape_count % 2 else -1
+                if escape_count % 3 == 1:
+                    print(f"     撞住了（位移 {moved:.0f}）→ 先退一步")
+                    keys.key_down("s")
+                    time.sleep(0.7)
+                    keys.key_up("s")
+                else:
+                    print(f"     还挡着 → 侧移 {sign * 55:+d} 度绕开")
+                    keys.turn_key(turn_key_for(sign * 55), deg_to_ms(55))
+                    time.sleep(0.3)
+                    keys.key_down("w")
+                    time.sleep(1.0)
+                    keys.key_up("w")
+                if stuck >= 3:
+                    print("     连续卡住，重新对准目标")
+                    stuck = 0
+                time.sleep(0.35)
+                continue
 
-    print("轮次用尽，可能还没到")
-    return 3
+            walk = min(MAX_WALK, max(0.15, (dh - stop_units) / UNITS_PER_SECOND))
+            keys.key_down("w")
+            time.sleep(walk)
+            keys.key_up("w")
+            time.sleep(0.3)
+
+        print(f"「{label}」轮次用尽，可能还没到")
+        return 3
+
+    print(f"目标「{args.target}」({tx:.0f}, {ty:.0f})，进 {args.stop_units:.0f} 单位内按 {args.key}")
+    code = walk_to(tx, ty, args.rounds, args.stop_units, args.target)
+
+    # 走不通才绕中间点：落点已经在院子里时，直走就能到，不会白绕一圈
+    if code == 3 and args.via:
+        via = load_targets().get("targets", {}).get(args.via)
+        if not via:
+            print(f"中间点表里没有: {args.via}")
+            return code
+        print(f"\n直走不通 → 先绕中间点「{args.via}」({via['x']:.0f}, {via['y']:.0f})")
+        via_code = walk_to(float(via["x"]), float(via["y"]), max(6, args.rounds // 2),
+                           500.0, args.via, interact=False)
+        if via_code == 0:
+            code = walk_to(tx, ty, args.rounds, args.stop_units, args.target)
+        else:
+            print("中间点也没走到，放弃")
+    return code
 
 
 if __name__ == "__main__":

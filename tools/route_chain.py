@@ -67,7 +67,9 @@ def describe(chain: dict) -> str:
         route = step["route"]
         walk = step.get("walk_target") or "（不走动）"
         wait = float(step.get("wait_s", 0) or 0)
-        tail = f" 等 {wait:.0f}s" if wait > 0 else ""
+        via = str(step.get("via", "") or "")
+        via_txt = f"（走不通先绕 {via}）" if via else ""
+        tail = f" 等 {wait:.0f}s{via_txt}" if wait > 0 else via_txt
         lines.append(f"  {index}. {route} → {walk}{tail}")
     return "\n".join(lines)
 
@@ -95,12 +97,15 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     """跑一步，返回退出码。"""
     route = str(step["route"])
     walk_target = str(step.get("walk_target", "") or "")
+    walk_via = str(step.get("via", "") or "")
     wait_s = float(step.get("wait_s", 0) or 0)
 
     cmd = [sys.executable, str(ROOT / "tools" / "route_replay.py"),
            "--route", str(ROUTES / route)]
     if walk_target:
         cmd += ["--walk-target", walk_target]
+    if walk_via:
+        cmd += ["--walk-via", walk_via]
     if dry_run:
         cmd.append("--dry-run")
 

@@ -126,6 +126,8 @@ def main() -> int:
                         help="纠偏时朝「当前进度 + 这么多秒」的航线点飞")
     parser.add_argument("--trim-tail", type=float, default=5.0,
                         help="裁掉录制末尾这几秒（落地后站着不动那段），默认 5 秒")
+    parser.add_argument("--walk-via", default="",
+                        help="走不通时先绕的中间点名（墙上缺口之类）")
     parser.add_argument("--walk-target", default="",
                         help="回放结束后走到的目标点名（data/quest_targets.json 里的名字）")
     parser.add_argument("--walk-rounds", type=int, default=16,
@@ -418,7 +420,8 @@ def main() -> int:
             subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "goto_point.py"),
                  "--target", args.walk_target,
-                 "--stop-units", "130", "--rounds", str(args.walk_rounds)],
+                 "--stop-units", "130", "--rounds", str(args.walk_rounds)]
+                + (["--via", args.walk_via] if args.walk_via else []),
                 cwd=str(ROOT),
             )
         else:

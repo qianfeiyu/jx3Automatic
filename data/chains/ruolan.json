@@ -5,7 +5,8 @@
     {
       "route": "route_ruolan_a_1129-221319",
       "walk_target": "若兰梳妆盒-A",
-      "wait_s": 3
+      "wait_s": 3,
+      "via": "若兰院-缺口"
     },
     {
       "route": "route_ruolan_b_1129-221608",
