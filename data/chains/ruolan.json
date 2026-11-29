@@ -1,0 +1,20 @@
+{
+  "name": "若兰梳妆盒（柒柒 → A → B → 柒柒）",
+  "note": "A=若兰梳妆盒（拿东西），B=若兰本人（交互）；A→B 只有 35 尺",
+  "steps": [
+    {
+      "route": "route_ruolan_a_1129-221319",
+      "walk_target": "若兰梳妆盒-A",
+      "wait_s": 3
+    },
+    {
+      "route": "route_ruolan_b_1129-221608",
+      "walk_target": "若兰本人-B",
+      "wait_s": 5
+    },
+    {
+      "route": "route_ruolan_back_1129-221728",
+      "walk_target": "纯阳日常-柒柒"
+    }
+  ]
+}
