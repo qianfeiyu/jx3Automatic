@@ -58,14 +58,22 @@ MONITOR_EVERY_S = 0.25
 RELEASE_GRACE_S = 1.5
 
 
-def _land_safely(keys, log=print) -> None:
-    """中途停下时别直接松 W——那是退出轻功、人直接往下掉（2026-11-22 摔死过）。
-    走游戏自己的降落动作：空格(T4) → Shift(T5 大幅降落) → 松 W。
+def _land_safely(keys, log=print, vertical: bool = True) -> None:
+    """空中收尾：**先松 W，再按一下空格** → 垂直下落。
+
+    只松 W 会从「大轻功」转成「滑行」，角色继续往前飘——2026-11-29 就是这样
+    沿着坡度一路飘进悬崖、摔成重伤的。按一下空格才是垂直落地。
+
+    vertical=False 时退回旧的 T4→T5 降落动作（低空贴着地面时更稳）。
     """
     try:
-        log("  中途停止 → 走降落动作（T4→T5），不直接松 W")
-        keys.descend()
-        time.sleep(2.0)
+        if vertical:
+            log("  收尾：松 W + 按空格 → 垂直下落")
+            keys.land_vertical()
+        else:
+            log("  收尾：走 T4→T5 降落动作")
+            keys.descend()
+        time.sleep(1.6)
     finally:
         keys.release_all()
 
@@ -373,6 +381,9 @@ def main() -> int:
 
     if aborted_reason is None and limit < route["duration"]:
         # --max-seconds 截断：时间线没跑完，说明可能还在空中
+        _land_safely(keys)
+    if aborted_reason is None:
+        # 跑完了：时间线末尾通常是「松 W 转滑行」，会继续往前飘，补一下垂直下落
         _land_safely(keys)
     # 兜底：无论怎么结束都把键松开
     keys.release_all()

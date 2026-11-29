@@ -210,6 +210,16 @@ def main() -> int:
                     log(f"play_range done [{seg_from:.1f},{seg_to:.1f}) {len(events)} 事件")
                     continue
 
+                if action == "land_vertical":
+                    # 空中收尾：先松 W 退出轻功，再按一下空格——这样是垂直往下落，
+                    # 而不是「松 W 转滑行、一路飘出去」（2026-11-29 就是这样冲进悬崖的）。
+                    ensure_foreground(info.hwnd, timeout_s=1.0)
+                    keyboard.key_up("w")
+                    time.sleep(0.10)
+                    keyboard.press("space", hold_ms=60)
+                    log("land_vertical done")
+                    continue
+
                 if action == "release_all":
                     # 中止回放用：把所有可能按住的键都松开
                     for key in ("w", "a", "s", "d", "space", "shift"):

@@ -135,6 +135,13 @@ class KeyClient:
         """让提权服务在屏幕坐标处左键点击（普通进程的点击会被 UIPI 拦掉）。"""
         self._send({"action": "click", "x": int(x), "y": int(y)})
 
+    def land_vertical(self) -> None:
+        """空中收尾：松 W 退出轻功，再按一下空格垂直下落。
+
+        只松 W 会从「大轻功」转成「滑行」，角色仍往前飘（2026-11-29 直接飘下悬崖）。
+        """
+        self._send({"action": "land_vertical"})
+
     def descend(self) -> None:
         """大轻功降落：T4 大提升 → Shift T5 大幅降落 → 松 W（原子执行）。"""
         self._send({"action": "descend"})
