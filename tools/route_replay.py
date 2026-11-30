@@ -121,6 +121,8 @@ def main() -> int:
                         help="朝向偏差超过多少度才纠（默认 6°）")
     parser.add_argument("--inject-cooldown", type=float, default=1.2,
                         help="两次空中纠偏之间至少隔多久（秒），避免同向按键叠加")
+    parser.add_argument("--land-above", type=float, default=2500.0,
+                        help="横向偏离超过这么多（坐标单位，2500≈38尺）就提前降落，剩下走路；0=关闭")
     parser.add_argument("--correct-at", type=float, default=1600.0,
                         help="横向偏离超过这么多（坐标单位，1600≈25尺）才注入纠偏")
     parser.add_argument("--ahead", type=float, default=3.0,
@@ -299,6 +301,7 @@ def main() -> int:
     started = time.time()
     aborted_reason = None
     worst = 0.0
+    early_land = False
 
     if args.no_monitor:
         print("开始回放（不监控）…")
@@ -390,6 +393,16 @@ def main() -> int:
                             keys.inject(key, hold)
                             print(f"     注入纠偏 {key} {hold}ms（差 {diff:+.1f}°，"
                                   f"偏离 {gap_now / UNITS_PER_CHI:.0f} 尺）")
+            # 偏离拉大时与其继续硬纠（很容易蹭到屋顶/山体摔死，2026-11-30 实测），
+            # 不如就地降落：剩下的路交给地面避障走过去，慢但不会死。
+            if args.land_above > 0 and gap_now > args.land_above and not early_land:
+                early_land = True
+                print(f"  ⚠ 偏离 {gap_now / UNITS_PER_CHI:.0f} 尺超过 "
+                      f"{args.land_above / UNITS_PER_CHI:.0f} 尺 → 停止修正，提前降落，剩下的走路")
+                keys.cancel_play()
+                time.sleep(0.2)
+                _land_safely(keys, grab, read_coords)
+                break
             if gap_now > args.deviation:
                 aborted_reason = (
                     f"横向偏航 {gap_now / UNITS_PER_CHI:.0f} 尺"
@@ -446,9 +459,10 @@ def main() -> int:
                                           tol=args.correct_tol * 0.6, rounds=5, fine=False)
             seg_from = seg_to
 
-    if aborted_reason is None:
+    if aborted_reason is None and not early_land:
         # 正常结束（含 --max-seconds 截断）：时间线末尾通常是「松 W 转滑行」，
-        # 角色还在空中往前飘，必须补一套垂直下落，否则会飘出去或者直接摔下来
+        # 角色还在空中往前飘，必须补一套垂直下落，否则会飘出去或者直接摔下来。
+        # early_land 的分支已经落过地了，别再补一次（地面上按空格会再跳起来）。
         _land_safely(keys, grab, read_coords)
     # 兜底：无论怎么结束都把键松开
     keys.release_all()
