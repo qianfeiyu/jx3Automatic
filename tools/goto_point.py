@@ -23,6 +23,9 @@ sys.path.insert(0, str(ROOT))
 
 from jx3auto.features.flight.align import align_bearing  # noqa: E402
 from jx3auto.features.flight.arrow_heading import MinimapHeading  # noqa: E402
+from jx3auto.features.nav.astar import path_world  # noqa: E402
+from jx3auto.features.nav.grid import GridMap  # noqa: E402
+from jx3auto.features.nav.plan import block_point_ahead, next_waypoint  # noqa: E402
 from jx3auto.features.flight.coords import read_coords_robust  # noqa: E402
 from jx3auto.features.flight.keyclient import KeyClient  # noqa: E402
 from jx3auto.features.flight.steering import deg_to_ms, turn_key_for  # noqa: E402
@@ -94,19 +97,23 @@ def main() -> int:
 
     def walk_to(goal_x: float, goal_y: float, rounds: int, stop_units: float,
                 label: str, interact: bool = True) -> int:
-        """朝一个点走；返回 0=到了、3=轮次尽、4=倒地。"""
-        prev_xy: tuple[int, int] | None = None
-        stuck = 0
-        escape_count = 0
-        # 采样失败不计回合：截屏坐标通道约 5% 读不到，飞行后更多。
-        # 所以用「有效回合」计步，另外给采样总次数一个上限防止死循环。
+        """规划式行走：网格 A* 选航点，撞住就把「前方那一格」标成墙再重规划。
+
+        为什么不再「朝目标直线冲」：剑三里墙、箱子、台阶到处是，直线必然卡住，
+        而且卡住之后只能瞎绕（后退、侧移）。有了坐标就能建局部地图——撞一次记一次，
+        下次直接绕开，越走越熟。
+        """
+        grid = GridMap()
+        escaped = 0
+        blocked_count = 0
         round_index = 0
         attempts = 0
-        max_attempts = rounds * 4
+        max_attempts = rounds * 5
+        print(f"「{label}」按网格规划走（{grid.cell_units / UNITS_PER_CHI:.0f} 尺一格）")
 
         while round_index < rounds and attempts < max_attempts:
             attempts += 1
-            # 先确认人还站着：倒地时坐标照样能读，但按什么都不会动
+            # 倒地时坐标照样能读，但按什么都不动，必须先拦掉
             if is_downed(grab()):
                 print("角色倒地（重伤），先原地疗伤再来")
                 return 4
@@ -116,18 +123,7 @@ def main() -> int:
                 time.sleep(0.1)
                 continue
             round_index += 1
-            dx, dy = goal_x - here.x, goal_y - here.y
-            dh = math.hypot(dx, dy)
-            # 罗盘方位 = 90 - 世界角（镜像映射）：实测 朝北 → dy>0、朝东 → dx>0
-            bearing = (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
-            now_heading = heading()
-            diff = None if now_heading is None else normalize(bearing - now_heading)
-            print(
-                f"  第 {round_index} 轮：距离 {dh:.0f} 单位（约 {dh / 63:.1f} 尺）"
-                f" 目标方位 {bearing:.0f}"
-                + ("" if diff is None else f" 朝向 {now_heading:.0f} 差 {diff:+.0f}")
-            )
-
+            dh = math.hypot(goal_x - here.x, goal_y - here.y)
             if dh <= stop_units:
                 print("已进入交互范围")
                 if interact and not args.no_interact:
@@ -135,55 +131,73 @@ def main() -> int:
                     print(f"已按 {args.key}")
                 return 0
 
+            path = path_world(grid, (here.x, here.y), (goal_x, goal_y))
+            if path is None:
+                print(f"  已知区域内走不通（已标 {blocked_count} 格墙）")
+                return 3
+            waypoint = next_waypoint(path, (here.x, here.y), grid.cell_units * 0.5)
+            if waypoint is None:
+                print("  规划结果为空")
+                return 3
+
+            dx, dy = waypoint[0] - here.x, waypoint[1] - here.y
+            step_len = math.hypot(dx, dy)
+            bearing = (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
+            now_heading = heading()
+            diff = None if now_heading is None else normalize(bearing - now_heading)
+            diff_txt = "?" if diff is None else f"{diff:+.0f}"
+            print(
+                f"  第 {round_index} 轮：距目标 {dh / UNITS_PER_CHI:.1f} 尺"
+                f"｜航点 ({waypoint[0]:.0f},{waypoint[1]:.0f})｜差 {diff_txt}"
+            )
+
             if diff is not None and abs(diff) > TURN_THRESHOLD:
-                align_bearing(bearing, heading, keys, tol=TURN_THRESHOLD, rounds=4)
+                # 闭环小步转：开环按毫秒算会转过头（实测同一条命令能差 ±50%）
+                align_bearing(bearing, heading, keys, tol=TURN_THRESHOLD, rounds=3)
                 continue
 
-            # 卡住判定：看坐标有没有变化，而不是看距离
-            moved = 0.0
-            if prev_xy is not None:
-                moved = math.hypot(here.x - prev_xy[0], here.y - prev_xy[1])
-            prev_xy = (here.x, here.y)
-            if moved < 12 and round_index > 1:
-                stuck += 1
-            else:
-                stuck = 0
-
-            if stuck >= 1:
-                escape_count += 1
-                # 先试跳跃：低矮的台阶、杂物堆都能「按住 W + 空格」跳过去
-                # （主人 2026-11-29 实测，柒柒旁边那堆箱子就属于这种）
-                if escape_count % 4 in (1, 2):
-                    print(f"     撞住了（位移 {moved:.0f}）→ 按住 W 跳一下")
-                    keys.key_down("w")
-                    time.sleep(0.15)
-                    keys.press("space", 60)
-                    time.sleep(0.55)
-                    keys.key_up("w")
-                elif escape_count % 4 == 3:
-                    print(f"     还挡着 → 退一步再找角度")
-                    keys.key_down("s")
-                    time.sleep(0.7)
-                    keys.key_up("s")
-                else:
-                    sign = 1 if escape_count % 8 else -1
-                    print(f"     还挡着 → 侧移 {sign * 55:+d} 度绕开")
-                    keys.turn_key(turn_key_for(sign * 55), deg_to_ms(55))
-                    time.sleep(0.3)
-                    keys.key_down("w")
-                    time.sleep(1.0)
-                    keys.key_up("w")
-                if stuck >= 3:
-                    print("     连续卡住，重新对准目标")
-                    stuck = 0
-                time.sleep(0.35)
-                continue
-
-            walk = min(MAX_WALK, max(0.15, (dh - stop_units) / UNITS_PER_SECOND))
+            walk = min(MAX_WALK, max(0.15, step_len / UNITS_PER_SECOND))
             keys.key_down("w")
             time.sleep(walk)
             keys.key_up("w")
+            time.sleep(0.25)
+
+            after = coords()
+            if after is None:
+                continue
+            moved = math.hypot(after.x - here.x, after.y - here.y)
+            if moved >= 12:
+                continue
+
+            # 撞住了：障碍在正前方，把那一格标成墙，下一轮 A* 会自己绕
+            cell = block_point_ahead(grid, (here.x, here.y), waypoint)
+            blocked_count += 1
+            escaped += 1
+            print(f"     撞住了（位移 {moved:.0f}）→ 标记墙 {cell}（累计 {blocked_count} 格）")
+            # 标墙之外仍然试一下物理手段：低矮杂物跳一下就过去了，不值得当墙
+            if escaped % 3 == 1:
+                print("     先试跳跃（低矮杂物能跳过去）")
+                keys.key_down("w")
+                time.sleep(0.15)
+                keys.press("space", 60)
+                time.sleep(0.55)
+                keys.key_up("w")
+            elif escaped % 3 == 2:
+                print("     退一步换个角度")
+                keys.key_down("s")
+                time.sleep(0.6)
+                keys.key_up("s")
+            else:
+                print("     侧移 55 度绕开")
+                keys.turn_key(turn_key_for(55), deg_to_ms(55))
+                time.sleep(0.3)
+                keys.key_down("w")
+                time.sleep(0.8)
+                keys.key_up("w")
             time.sleep(0.3)
+            if blocked_count > 80:
+                print("  标记的墙太多，地形可能过于复杂，先停下")
+                return 3
 
         print(f"「{label}」轮次用尽，可能还没到")
         return 3
