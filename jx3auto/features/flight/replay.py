@@ -200,6 +200,17 @@ def initial_bearing(
     """
     if len(track) < 3:
         return None
+
+    # 短路线兜底：录制太短（比如 A→B 只有 1.1 秒）时，「起飞后 1 秒 + 取 4 秒平均
+    # 方向」根本取不到数据，于是对齐被跳过、回放朝原朝向乱飞（2026-11-30 实测方向
+    # 直接反了）。这种情况直接用「起点 → 终点」的直线方位，短距离下它足够准。
+    span_s = track[-1][0] - track[0][0]
+    straight = distance(track[0][1], track[0][2], track[-1][1], track[-1][2])
+    if span_s < settle_seconds + 2.5 or straight < 600.0:
+        if straight < min_move:
+            return None
+        return bearing_between((track[0][1], track[0][2]), (track[-1][1], track[-1][2]))
+
     start = find_takeoff(track) or 0.0
 
     def pos_at(seconds: float) -> tuple[float, float] | None:

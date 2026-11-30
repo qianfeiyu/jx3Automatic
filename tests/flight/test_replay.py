@@ -339,3 +339,25 @@ def test_time_origin_uses_whichever_starts_earlier(tmp_path):
     assert dts[0] == 0.0 and dts[1] == 0.09 and dts[2] == 0.2   # 间隔保住了
     # 轨迹跟着平移：第一个坐标现在落在 0.9 秒处
     assert abs(route["track"][0][0] - 0.9) < 1e-6
+
+
+def test_short_route_uses_straight_line_bearing():
+    """A→B 这种一两秒的短路线，要用「起点→终点」的直线方位。
+
+    2026-11-30 实测：短路线算不出「起飞后 1 秒 + 4 秒平均方向」，对齐被跳过，
+    回放朝原朝向乱飞、方向直接反了。
+    """
+    # 往正东走 35 尺，只有 1.1 秒的数据
+    track = [(0.0, 43069.0, 46890.0), (0.5, 44200.0, 46890.0), (1.1, 45373.0, 46890.0)]
+    got = initial_bearing(track)
+    assert got is not None and abs(got - 90.0) < 3.0
+
+
+def test_long_route_still_uses_established_flight_direction():
+    track = []
+    for t in (0.0, 1.0, 2.0):
+        track.append((t, 1000.0, 2000.0))          # 先站着
+    for i in range(1, 12):                          # 起飞后往正北
+        track.append((2.0 + i, 1000.0, 2000.0 + i * 500.0))
+    got = initial_bearing(track)
+    assert got is not None and abs(got) < 25.0
