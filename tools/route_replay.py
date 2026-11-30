@@ -271,8 +271,9 @@ def main() -> int:
         values.sort()
         return (values[len(values) // 2] + offset) % 360.0
 
+    route_bearing = initial_bearing(route["track"])
     if not args.no_align:
-        bearing = initial_bearing(route["track"])
+        bearing = route_bearing
         if bearing is None:
             print("录制开头几乎没有位移，推断不出朝向——跳过对齐（你确认角色朝向和录制时一致）")
         else:
@@ -346,6 +347,11 @@ def main() -> int:
                         keys.key_up("s")
                         keys.turn_key(turn_key_for(55), deg_to_ms(55))
                         time.sleep(0.3)
+                        # 脱困转了角度，重放前必须把朝向校回航线方向，
+                        # 否则会带着 50 多度偏差起飞、一路飞到偏离上限（实测 72 尺被中止）
+                        if route_bearing is not None:
+                            print("  脱困后重新对准航线朝向")
+                            align_bearing(route_bearing, heading, keys, tol=5.0, rounds=6, fine=False)
                         keys.clear_inject()
                         keys.play(timeline)
                         started = time.time()
