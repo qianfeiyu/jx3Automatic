@@ -312,6 +312,8 @@ def main() -> int:
         last_log = -99.0
         last_inject = -99.0
         last_death_check = -99.0
+        launch_origin = None        # 起飞判定：4 秒内必须离开起点
+        launch_checked = False
         while time.time() - started < limit:
             time.sleep(MONITOR_EVERY_S)
             current = read_coords(grab())
@@ -320,6 +322,22 @@ def main() -> int:
             gap_now = distance_to_path(current.x, current.y, route["track"])
             worst = max(worst, gap_now)
             elapsed = time.time() - started
+            # 起飞检测：录好的路线前几秒就该飞出去。4 秒还没离开原地，
+            # 说明轻功根本没起来（轻功值空、被顶住、有弹窗吃掉按键……），
+            # 继续等下去只是白等 20 秒然后报个「跑完但离终点 600 尺」（实测两次）。
+            if launch_origin is None:
+                launch_origin = (current.x, current.y)
+            elif not launch_checked and elapsed >= 4.0:
+                launch_checked = True
+                moved_from_start = distance(current.x, current.y, launch_origin[0], launch_origin[1])
+                if moved_from_start < 150:
+                    aborted_reason = (
+                        f"4 秒内没起飞（只挪了 {moved_from_start:.0f} 单位）——"
+                        "轻功值不足 / 被挡住 / 有弹窗吃按键？"
+                    )
+                    keys.cancel_play()
+                    time.sleep(0.2)
+                    break
             if elapsed - last_death_check >= 2.0:
                 last_death_check = elapsed
                 if is_downed(grab()):
