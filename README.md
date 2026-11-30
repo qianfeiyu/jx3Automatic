@@ -240,6 +240,9 @@ A*（8 方向 + octile 启发）重新规划 → 接着走
 **记忆化**：撞出来的墙存到 `data/nav/learned.json`，下次同一片区域直接绕开；
 `--fresh` 可以忽略记忆重来。学到就存，中途放弃也不白撞。
 
+> 记忆不会过期：**NPC 和玩家没有碰撞箱、可以直接穿过去**，所以能撞住的只有地形和物件，
+> 它们不会变。反过来也成立——「撞住了」一定是地形问题，不是被别的角色挡了。
+
 ```bash
 python tools/goto_point.py --target 若兰梳妆盒-A                    # 用记忆
 python tools/goto_point.py --target 若兰梳妆盒-A --fresh            # 从空图开始
