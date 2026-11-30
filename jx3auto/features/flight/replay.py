@@ -227,12 +227,16 @@ def initial_bearing(
 
     p1 = pos_at(start + 1.0)
     p2 = pos_at(start + 1.0 + settle_seconds)
-    if p1 is None or p2 is None:
+    if p1 is not None and p2 is not None:
+        dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+        if math.hypot(dx, dy) >= min_move:
+            return (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
+
+    # 兜底：起手就算不出「稳定平飞方向」（短促一跳、落地太快……），
+    # 退而用「起点→终点」的直线方位——短距离下它够准，总比不对齐强。
+    if straight < min_move:
         return None
-    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
-    if math.hypot(dx, dy) < min_move:
-        return None
-    return (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
+    return bearing_between((track[0][1], track[0][2]), (track[-1][1], track[-1][2]))
 
 
 def distance_to_path(x: float, y: float, track: list[tuple[float, float, float]]) -> float:
