@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import heapq
 import math
+from collections import deque
 
 from .grid import GridMap
 
@@ -35,6 +36,30 @@ def octile(a: tuple[int, int], b: tuple[int, int]) -> float:
     return (dx + dy) + (math.sqrt(2) - 2) * min(dx, dy)
 
 
+def nearest_passable(grid: GridMap, goal: tuple[int, int], *, limit: int = 200) -> tuple[int, int] | None:
+    """终点被判成墙时，找最近的可走格当替代终点。
+
+    为什么需要：目标点旁边往往就是墙，我们撞墙时很可能把那格也标了，
+    于是「终点不可达」——但人其实只要走到旁边就行（2026-11-30 链 Runner
+    第二次跑就栽在这：只学了 2 格墙，其中一格正好压在若兰本人的格上）。
+    """
+    if grid.is_passable(goal):
+        return goal
+    seen = {goal}
+    queue = deque([goal])
+    while queue and len(seen) < limit:
+        cell = queue.popleft()
+        for dx, dy, _cost in DIRECTIONS:
+            nxt = (cell[0] + dx, cell[1] + dy)
+            if nxt in seen:
+                continue
+            seen.add(nxt)
+            if grid.is_passable(nxt):
+                return nxt
+            queue.append(nxt)
+    return None
+
+
 def find_path(
     grid: GridMap,
     start: tuple[int, int],
@@ -46,7 +71,10 @@ def find_path(
     if start == goal:
         return [start]
     if not grid.is_passable(goal):
-        return None
+        fallback = nearest_passable(grid, goal)
+        if fallback is None:
+            return None
+        goal = fallback
 
     open_heap: list[tuple[float, int, tuple[int, int]]] = []
     counter = 0

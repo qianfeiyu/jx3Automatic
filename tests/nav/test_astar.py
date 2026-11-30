@@ -56,3 +56,29 @@ def test_path_world_converts_back_to_coordinates():
     assert out is not None
     assert out[0] == grid.center(grid.to_cell(1000.0, 2000.0))
     assert out[-1] == grid.center(grid.to_cell(3000.0, 2000.0))
+
+
+def test_blocked_goal_falls_back_to_nearest_passable():
+    """目标点自己被标成墙时不能直接放弃——退到旁边那格走过去就行。
+
+    2026-11-30 真实踩到：只学了 2 格墙，其中一格正好压在「若兰本人」的格上，
+    整条链因此卡在「已知区域内走不通」。
+    """
+    from jx3auto.features.nav.astar import nearest_passable
+
+    grid = GridMap()
+    grid.blocked.add((10, 10))
+    assert nearest_passable(grid, (10, 10)) is not None
+    assert grid.is_passable(nearest_passable(grid, (10, 10)))
+
+    path = find_path(grid, (0, 0), (10, 10))
+    assert path is not None
+    # 终点会被换到旁边一格
+    assert path[-1] != (10, 10)
+
+
+def test_nearest_passable_returns_goal_when_free():
+    from jx3auto.features.nav.astar import nearest_passable
+
+    grid = GridMap()
+    assert nearest_passable(grid, (3, 4)) == (3, 4)

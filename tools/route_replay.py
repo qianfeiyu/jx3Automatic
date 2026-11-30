@@ -420,13 +420,16 @@ def main() -> int:
     if args.walk_target and aborted_reason is None:
         if rest is not None and rest <= 9000:
             print(f"\n落地后步行到「{args.walk_target}」…")
-            subprocess.run(
+            walk_result = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "goto_point.py"),
                  "--target", args.walk_target,
                  "--stop-units", "130", "--rounds", str(args.walk_rounds)]
                 + (["--via", args.walk_via] if args.walk_via else []),
                 cwd=str(ROOT),
             )
+            if walk_result.returncode != 0:
+                print(f"  步行失败（退出码 {walk_result.returncode}）——这一步没完成，链应该停下")
+                return 7
         else:
             print("  落地离目标太远（或读不到坐标），不步行")
     return 0 if aborted_reason is None else 6
