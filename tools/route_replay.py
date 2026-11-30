@@ -31,6 +31,7 @@ from jx3auto.features.flight.keyclient import KeyClient  # noqa: E402
 from jx3auto.features.flight.align import align_bearing  # noqa: E402
 from jx3auto.features.flight.arrow_heading import MinimapHeading  # noqa: E402
 from jx3auto.features.death import is_downed  # noqa: E402
+from jx3auto.features.flight.steering import deg_to_ms, turn_key_for  # noqa: E402
 from jx3auto.features.flight.replay import (  # noqa: E402
     DEVIATION_LIMIT_UNITS,
     START_TOLERANCE_UNITS,
