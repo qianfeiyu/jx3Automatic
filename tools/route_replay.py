@@ -314,6 +314,7 @@ def main() -> int:
         last_death_check = -99.0
         launch_origin = None        # 起飞判定：4 秒内必须离开起点
         launch_checked = False
+        takeoff_retried = False
         while time.time() - started < limit:
             time.sleep(MONITOR_EVERY_S)
             current = read_coords(grab())
@@ -331,12 +332,30 @@ def main() -> int:
                 launch_checked = True
                 moved_from_start = distance(current.x, current.y, launch_origin[0], launch_origin[1])
                 if moved_from_start < 150:
-                    aborted_reason = (
-                        f"4 秒内没起飞（只挪了 {moved_from_start:.0f} 单位）——"
-                        "轻功值不足 / 被挡住 / 有弹窗吃按键？"
-                    )
+                    # 最常见的原因是紧贴着一棵树/一根柱子：轻功起不来。
+                    # 第一次失败先自己脱困再重放一遍（这一轮实际上什么都没发生，
+                    # 所以从头重放是安全的）；再失败才真的中止。
                     keys.cancel_play()
                     time.sleep(0.2)
+                    if not takeoff_retried:
+                        takeoff_retried = True
+                        print(f"  起飞失败（只挪了 {moved_from_start:.0f} 单位）→ 退两步换角度再试一次")
+                        keys.key_down("s")
+                        time.sleep(0.7)
+                        keys.key_up("s")
+                        keys.turn_key(turn_key_for(55), deg_to_ms(55))
+                        time.sleep(0.3)
+                        keys.clear_inject()
+                        keys.play(timeline)
+                        started = time.time()
+                        launch_origin = None
+                        launch_checked = False
+                        last_inject = -99.0
+                        continue
+                    aborted_reason = (
+                        f"没起飞（只挪了 {moved_from_start:.0f} 单位，退过一步仍不行）——"
+                        "轻功值不足 / 被树或柱子顶住 / 有弹窗吃按键？"
+                    )
                     break
             if elapsed - last_death_check >= 2.0:
                 last_death_check = elapsed
