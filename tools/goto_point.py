@@ -146,6 +146,8 @@ def main() -> int:
         """
         grid = load_grid()
         escaped = 0
+        best_dh = float("inf")     # 历史最近距离
+        stall = 0                  # 连续多少轮没更近
         blocked_count = 0
         round_index = 0
         attempts = 0
@@ -165,6 +167,13 @@ def main() -> int:
                 continue
             round_index += 1
             dh = math.hypot(goal_x - here.x, goal_y - here.y)
+            # 「卡住」的判据是**距离没变近**，不是「没位移」：
+            # 顶在墙上时角色会因为贴墙滑动而一直“在动”，实测原地磨了 14 轮都没报卡住。
+            if dh < best_dh - 50:
+                best_dh = dh
+                stall = 0
+            else:
+                stall += 1
             if dh <= stop_units:
                 print("已进入交互范围")
                 if interact and not args.no_interact:
@@ -207,6 +216,9 @@ def main() -> int:
             if after is None:
                 continue
             moved = math.hypot(after.x - here.x, after.y - here.y)
+            # 距离原地踏步同样算卡住（贴墙滑动会骗过「有没有位移」的判据）
+            if stall >= 2:
+                moved = 0.0
             # 悬崖检测：一步之内掉太多，说明刚才那一步是在往下跳崖
             if after.z < here.z - CLIFF_DROP:
                 drop = here.z - after.z
