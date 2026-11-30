@@ -36,6 +36,8 @@ UNITS_PER_CHI = 65.0       # 1 尺 ≈ 65 坐标单位（两点交叉验证：40
 STOP_UNITS = 190.0         # 约 3 尺，进交互范围
 TURN_THRESHOLD = 15.0      # 偏差超过这个角度就先转
 MAX_WALK = 1.2             # 单次最多走这么久，避免冲过头
+CLIFF_DROP = 5000.0        # 一步之内掉这么多单位（≈77 尺）就当悬崖，标记禁行
+NAV_MEMORY = ROOT / "data" / "nav" / "learned.json"   # 撞过的墙记在这儿，下次直接用
 
 
 def normalize(angle: float) -> float:
@@ -50,6 +52,7 @@ def main() -> int:
     parser.add_argument("--key", default="f", help="到达后按的交互键")
     parser.add_argument("--no-interact", action="store_true")
     parser.add_argument("--via", default="", help="直走不通时先绕的中间点名（例如墙上缺口）")
+    parser.add_argument("--fresh", action="store_true", help="忽略已学到的墙，从空地图开始")
     args = parser.parse_args()
 
     target = load_targets().get("targets", {}).get(args.target)
@@ -95,6 +98,44 @@ def main() -> int:
     tx, ty = float(target["x"]), float(target["y"])
     from jx3auto.features.death import is_downed
 
+    def load_grid() -> GridMap:
+        """读上次学到的墙；没有就从空图开始。"""
+        if args.fresh or not NAV_MEMORY.exists():
+            return GridMap()
+        try:
+            data = json.loads(NAV_MEMORY.read_text(encoding="utf-8"))
+            grid = GridMap.from_dict(data)
+            known = len(grid.blocked) + len(grid.hazard)
+            if known:
+                print(f"  载入记忆：已知 {len(grid.blocked)} 格墙、{len(grid.hazard)} 格危险区")
+            return grid
+        except (OSError, json.JSONDecodeError, TypeError) as error:
+            print(f"  记忆文件读不了（忽略）：{error}")
+            return GridMap()
+
+    def save_grid(grid: GridMap) -> None:
+        """把这次撞出来的墙存下来——「撞一次记一辈子」就在这里。"""
+        if not (grid.blocked or grid.hazard):
+            return
+        try:
+            NAV_MEMORY.parent.mkdir(parents=True, exist_ok=True)
+            NAV_MEMORY.write_text(
+                json.dumps(grid.to_dict(), ensure_ascii=False), encoding="utf-8"
+            )
+        except OSError as error:
+            print(f"  记忆存不下来（忽略）：{error}")
+
+    def do_jump(double: bool = False) -> None:
+        """按住 W + 空格跳；double=True 时空中再补一下空格（二段跳，能过更高的杂物）。"""
+        keys.key_down("w")
+        time.sleep(0.15)
+        keys.press("space", 60)
+        if double:
+            time.sleep(0.22)
+            keys.press("space", 60)
+        time.sleep(0.55)
+        keys.key_up("w")
+
     def walk_to(goal_x: float, goal_y: float, rounds: int, stop_units: float,
                 label: str, interact: bool = True) -> int:
         """规划式行走：网格 A* 选航点，撞住就把「前方那一格」标成墙再重规划。
@@ -103,7 +144,7 @@ def main() -> int:
         而且卡住之后只能瞎绕（后退、侧移）。有了坐标就能建局部地图——撞一次记一次，
         下次直接绕开，越走越熟。
         """
-        grid = GridMap()
+        grid = load_grid()
         escaped = 0
         blocked_count = 0
         round_index = 0
@@ -166,23 +207,33 @@ def main() -> int:
             if after is None:
                 continue
             moved = math.hypot(after.x - here.x, after.y - here.y)
+            # 悬崖检测：一步之内掉太多，说明刚才那一步是在往下跳崖
+            if after.z < here.z - CLIFF_DROP:
+                drop = here.z - after.z
+                cell = grid.mark_hazard(after.x, after.y)
+                save_grid(grid)
+                print(f"     ⚠ 脚下掉了 {drop:.0f} 单位（≈{drop / UNITS_PER_CHI:.0f} 尺）→ 标记危险格 {cell}，退回来")
+                keys.key_down("s")
+                time.sleep(0.7)
+                keys.key_up("s")
+                continue
             if moved >= 12:
                 continue
 
             # 撞住了：障碍在正前方，把那一格标成墙，下一轮 A* 会自己绕
             cell = block_point_ahead(grid, (here.x, here.y), waypoint)
+            save_grid(grid)      # 学到就存，别等走完（中途放弃也不该白撞）
             blocked_count += 1
             escaped += 1
             print(f"     撞住了（位移 {moved:.0f}）→ 标记墙 {cell}（累计 {blocked_count} 格）")
             # 标墙之外仍然试一下物理手段：低矮杂物跳一下就过去了，不值得当墙
-            if escaped % 3 == 1:
+            if escaped % 4 == 1:
                 print("     先试跳跃（低矮杂物能跳过去）")
-                keys.key_down("w")
-                time.sleep(0.15)
-                keys.press("space", 60)
-                time.sleep(0.55)
-                keys.key_up("w")
-            elif escaped % 3 == 2:
+                do_jump(double=False)
+            elif escaped % 4 == 2:
+                print("     再试二段跳（空中补一下空格，能过更高的杂物）")
+                do_jump(double=True)
+            elif escaped % 4 == 3:
                 print("     退一步换个角度")
                 keys.key_down("s")
                 time.sleep(0.6)
@@ -203,6 +254,8 @@ def main() -> int:
         return 3
 
     print(f"目标「{args.target}」({tx:.0f}, {ty:.0f})，进 {args.stop_units:.0f} 单位内按 {args.key}")
+
+    # walk_to 内部会自己把学到的墙存盘（见 save_grid 调用点），这里只负责收尾
     code = walk_to(tx, ty, args.rounds, args.stop_units, args.target)
 
     # 走不通才绕中间点：落点已经在院子里时，直走就能到，不会白绕一圈
