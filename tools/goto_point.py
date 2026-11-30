@@ -183,6 +183,17 @@ def main() -> int:
             if path is None:
                 print(f"  已知区域内走不通（已标 {blocked_count} 格墙）")
                 return 3
+            # 目标格本身被标成墙时，A* 会把终点换到旁边最近的可走格。
+            # 那种情况下永远进不了 stop_units，所以放宽到「一格之内」算到位。
+            goal_cell = grid.to_cell(goal_x, goal_y)
+            end_cell = grid.to_cell(path[-1][0], path[-1][1])
+            reachable_stop = stop_units if end_cell == goal_cell else max(stop_units, grid.cell_units * 1.2)
+            if dh <= reachable_stop:
+                print("已进入交互范围" + ("" if end_cell == goal_cell else "（目标点被墙占，走到旁边最近处）"))
+                if interact and not args.no_interact:
+                    keys.press(args.key, hold_ms=60)
+                    print(f"已按 {args.key}")
+                return 0
             waypoint = next_waypoint(path, (here.x, here.y), grid.cell_units * 0.5)
             if waypoint is None:
                 print("  规划结果为空")
@@ -214,7 +225,13 @@ def main() -> int:
             if after is None:
                 continue
             moved = math.hypot(after.x - here.x, after.y - here.y)
-            # 距离原地踏步同样算卡住（贴墙滑动会骗过「有没有位移」的判据）
+            # 注意：只有「真没动」才算撞墙去标图。
+            # 「在动但没靠近」（绕路、朝向偏）绝不能标墙——上一版把这种情况也标了，
+            # 结果在若兰旁边凭空标出两格假墙（2026-11-30 实测），地图越跑越假。
+            if stall >= 2 and moved >= 12:
+                print("     没靠近但在动（可能在绕路/朝向偏），重新规划，不标墙")
+                stall = 0
+                continue
             if stall >= 2:
                 moved = 0.0
             # 悬崖检测：一步之内掉太多，说明刚才那一步是在往下跳崖
