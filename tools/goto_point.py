@@ -53,6 +53,8 @@ def main() -> int:
     parser.add_argument("--no-interact", action="store_true")
     parser.add_argument("--via", default="", help="直走不通时先绕的中间点名（例如墙上缺口）")
     parser.add_argument("--fresh", action="store_true", help="忽略已学到的墙，从空地图开始")
+    parser.add_argument("--jump-gap", type=int, default=220,
+                        help="二段跳两下空格的间隔（毫秒，默认 220）")
     args = parser.parse_args()
 
     target = load_targets().get("targets", {}).get(args.target)
@@ -126,15 +128,11 @@ def main() -> int:
             print(f"  记忆存不下来（忽略）：{error}")
 
     def do_jump(double: bool = False) -> None:
-        """按住 W + 空格跳；double=True 时空中再补一下空格（二段跳，能过更高的杂物）。"""
-        keys.key_down("w")
-        time.sleep(0.15)
-        keys.press("space", 60)
-        if double:
-            time.sleep(0.22)
-            keys.press("space", 60)
-        time.sleep(0.55)
-        keys.key_up("w")
+        """按住 W + 空格跳；double=True 时空中再补一下空格（二段跳，能过更高的石头）。
+
+        走服务端的原子动作：两下空格的间隔在客户端分开发会被抖动毁掉。
+        """
+        keys.jump(double=double, gap_ms=args.jump_gap)
 
     def walk_to(goal_x: float, goal_y: float, rounds: int, stop_units: float,
                 label: str, interact: bool = True) -> int:

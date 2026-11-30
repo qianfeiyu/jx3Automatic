@@ -135,6 +135,15 @@ class KeyClient:
         """让提权服务在屏幕坐标处左键点击（普通进程的点击会被 UIPI 拦掉）。"""
         self._send({"action": "click", "x": int(x), "y": int(y)})
 
+    def jump(self, double: bool = False, gap_ms: int = 220, hold_ms: int = 520) -> None:
+        """按住 W + 空格跳；double=True 时空中补一下空格（二段跳，能过更高的石头）。
+
+        gap_ms 是两下空格的间隔——二段跳成败全看它，交给服务端原子执行，
+        不要从客户端分两次发（几十毫秒抖动就会打不出来）。
+        """
+        self._send({"action": "jump", "double": bool(double),
+                    "gap_ms": int(gap_ms), "hold_ms": int(hold_ms)})
+
     def land_vertical(self) -> None:
         """空中收尾：松 W 退出轻功，再按一下空格垂直下落。
 

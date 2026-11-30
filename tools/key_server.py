@@ -210,6 +210,24 @@ def main() -> int:
                     log(f"play_range done [{seg_from:.1f},{seg_to:.1f}) {len(events)} 事件")
                     continue
 
+                if action == "jump":
+                    # 跳跃 / 二段跳：原子执行。两下空格的间隔（gap_ms）是成败关键，
+                    # 分成多条指令发会引入几十毫秒抖动，二段跳就打不出来了。
+                    ensure_foreground(info.hwnd, timeout_s=1.0)
+                    double = bool(command.get("double", False))
+                    gap_ms = int(command.get("gap_ms", 220))
+                    hold_ms = int(command.get("hold_ms", 520))
+                    keyboard.key_down("w")
+                    time.sleep(0.12)
+                    keyboard.press("space", hold_ms=60)
+                    if double:
+                        time.sleep(max(0.05, gap_ms / 1000.0))
+                        keyboard.press("space", hold_ms=60)
+                    time.sleep(max(0.0, hold_ms / 1000.0))
+                    keyboard.key_up("w")
+                    log(f"jump done double={double} gap={gap_ms}ms hold={hold_ms}ms")
+                    continue
+
                 if action == "land_vertical":
                     # 空中收尾：先松 W 退出轻功，再按一下空格——这样是垂直往下落，
                     # 而不是「松 W 转滑行、一路飘出去」（2026-11-29 就是这样冲进悬崖的）。
