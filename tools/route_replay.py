@@ -133,7 +133,7 @@ def main() -> int:
                         help="走不通时先绕的中间点名（墙上缺口之类）")
     parser.add_argument("--walk-target", default="",
                         help="回放结束后走到的目标点名（data/quest_targets.json 里的名字）")
-    parser.add_argument("--walk-rounds", type=int, default=16,
+    parser.add_argument("--walk-rounds", type=int, default=22,
                         help="落地后步行最多几轮")
     parser.add_argument("--no-trim", action="store_true",
                         help="不自动剪掉录制开头站着不动的那段（默认会剪）")

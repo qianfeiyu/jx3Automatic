@@ -277,7 +277,15 @@ def main() -> int:
                 print("  标记的墙太多，地形可能过于复杂，先停下")
                 return 3
 
-        print(f"「{label}」轮次用尽，可能还没到")
+        # 轮次用尽但已经快到了（比如差 2 尺、就差最后一步），按到达算——
+        # 再多跑一轮也只是白等（2026-12-02 实测卡在 2.4 尺、只差一个回合）。
+        if best_dh <= max(stop_units * 1.6, grid.cell_units):
+            print(f"「{label}」轮次用尽但最近已到 {best_dh / UNITS_PER_CHI:.1f} 尺，按到达处理")
+            if interact and not args.no_interact:
+                keys.press(args.key, hold_ms=60)
+                print(f"已按 {args.key}")
+            return 0
+        print(f"「{label}」轮次用尽，可能还没到（最近 {best_dh / UNITS_PER_CHI:.1f} 尺）")
         return 3
 
     print(f"目标「{args.target}」({tx:.0f}, {ty:.0f})，进 {args.stop_units:.0f} 单位内按 {args.key}")
