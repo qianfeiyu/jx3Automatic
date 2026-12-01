@@ -162,7 +162,20 @@ def main() -> int:
     # （移动检测要等速度起来，比按键晚 1.5 秒左右）。
     if not args.no_trim:
         takeoff_at = find_takeoff(route["track"])
-        first_key = route["timeline"][0]["dt"] if route["timeline"] else None
+        # 找「第一个成簇的按键」，不是「第一个按键」：录制开头常常有个孤立的
+        # 误触（比如 0ms 按了一下 W），真正的起手在几十秒之后。
+        # 用孤立按键当锚点会把站桩段全留下，回放时白白站着（2026-12-02 实测挡了 33 秒）。
+        first_key = None
+        events = route["timeline"]
+        for index, row in enumerate(events):
+            window = events[index + 1 : index + 4]
+            # 要求「它和后面第 2 个事件也在 2 秒内」才算成簇：
+            # 孤立的误触常常是一对按下+松开（相隔几毫秒），下一对却在半分钟后。
+            if len(window) >= 2 and (window[1]["dt"] - row["dt"]) <= 2.0:
+                first_key = row["dt"]
+                break
+        if first_key is None and events:
+            first_key = events[0]["dt"]
         candidates = [v for v in (takeoff_at, first_key) if v is not None]
         if candidates:
             cut = max(0.0, min(candidates) - 0.15)
