@@ -106,6 +106,11 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
         cmd += ["--walk-target", walk_target]
     if walk_via:
         cmd += ["--walk-via", walk_via]
+    if step.get("no_land"):
+        cmd.append("--no-land")
+    extra_tail = float(step.get("extra_tail", 0) or 0)
+    if extra_tail > 0:
+        cmd += ["--extra-tail", str(extra_tail)]
     if dry_run:
         cmd.append("--dry-run")
 

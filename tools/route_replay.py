@@ -127,6 +127,10 @@ def main() -> int:
                         help="横向偏离超过这么多（坐标单位，1600≈25尺）才注入纠偏")
     parser.add_argument("--ahead", type=float, default=3.0,
                         help="纠偏时朝「当前进度 + 这么多秒」的航线点飞")
+    parser.add_argument("--extra-tail", type=float, default=0.0,
+                        help="在「按到达裁剪」之后再额外裁掉这么多秒（落地后走过去那段）")
+    parser.add_argument("--no-land", action="store_true",
+                        help="录制里已经自己落好地了，收尾不再补「空格+双击W」")
     parser.add_argument("--trim-tail", type=float, default=5.0,
                         help="裁掉录制末尾这几秒（落地后站着不动那段），默认 5 秒")
     parser.add_argument("--walk-via", default="",
@@ -212,6 +216,13 @@ def main() -> int:
             print(f"裁掉末尾 {args.trim_tail:.0f} 秒（落地后站着那段）：时长 {before:.1f} → {route['duration']:.1f} 秒")
         else:
             print(f"末尾 {args.trim_tail:.0f} 秒还在移动（可能在降落），不裁")
+
+    if args.extra_tail > 0 and route["duration"] > args.extra_tail + 3:
+        before = route["duration"]
+        route = trim_tail(route, args.extra_tail)
+        timeline = route["timeline"]
+        print(f"再额外裁掉末尾 {args.extra_tail:.1f} 秒（落地后走过去那段）："
+              f"时长 {before:.1f} → {route['duration']:.1f} 秒")
 
     end = route_end or route["track"][-1]
     print(f"路线：{route['dir']}")
@@ -472,7 +483,9 @@ def main() -> int:
                                           tol=args.correct_tol * 0.6, rounds=5, fine=False)
             seg_from = seg_to
 
-    if aborted_reason is None and not early_land:
+    if args.no_land:
+        print("（--no-land：录制里已经落地，不再补落地动作）")
+    elif aborted_reason is None and not early_land:
         # 正常结束（含 --max-seconds 截断）：时间线末尾通常是「松 W 转滑行」，
         # 角色还在空中往前飘，必须补一套垂直下落，否则会飘出去或者直接摔下来。
         # early_land 的分支已经落过地了，别再补一次（地面上按空格会再跳起来）。
