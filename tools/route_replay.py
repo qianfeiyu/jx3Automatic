@@ -323,6 +323,12 @@ def main() -> int:
         limit = args.max_seconds
         print(f"只回放前 {limit:.0f} 秒（--max-seconds），到点后安全降落")
 
+    # 播放前先把按键状态清干净：上一轮回放/早降可能留下按着的键，
+    # 残留的 W 会让「双击 W 起手」失效——表现为起飞失败、位移 0（2026-12-02 实测，
+    # 手动先 release_all 再起就一次成功）。
+    keys.release_all()
+    time.sleep(0.3)
+
     started = time.time()
     aborted_reason = None
     worst = 0.0
