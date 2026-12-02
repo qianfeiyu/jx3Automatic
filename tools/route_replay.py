@@ -327,6 +327,8 @@ def main() -> int:
     # 残留的 W 会让「双击 W 起手」失效——表现为起飞失败、位移 0（2026-12-02 实测，
     # 手动先 release_all 再起就一次成功）。
     keys.release_all()
+    keys.clear_cancel()      # 清掉上次中止留下的取消标志，否则这轮 play 会立刻退出
+    keys.clear_inject()
     time.sleep(0.3)
 
     started = time.time()

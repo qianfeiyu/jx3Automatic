@@ -51,6 +51,18 @@ class KeyClient:
         with path.open("a", encoding="ascii", newline="\n") as handle:
             handle.write(json.dumps({"key": key, "hold_ms": int(hold_ms)}) + "\n")
 
+    def clear_cancel(self) -> None:
+        """清掉残留的取消标志。
+
+        2026-12-02 踩坑：中止时写了 key_cancel，若服务端没来得及消费，
+        下一次 play 会「一开始就被取消」——日志里 play cancelled 紧跟 play done，
+        一个键都没发，表现成「起飞失败、位移 0」。
+        """
+        try:
+            (self.path.parent / "key_cancel").unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def clear_inject(self) -> None:
         try:
             (self.path.parent / "key_inject.jsonl").write_text("", encoding="utf-8")
