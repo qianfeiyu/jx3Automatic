@@ -129,8 +129,9 @@ def main() -> int:
                         help="纠偏时朝「当前进度 + 这么多秒」的航线点飞")
     parser.add_argument("--extra-tail", type=float, default=0.0,
                         help="在「按到达裁剪」之后再额外裁掉这么多秒（落地后走过去那段）")
-    parser.add_argument("--no-land", action="store_true",
-                        help="录制里已经自己落好地了，收尾不再补「空格+双击W」")
+    parser.add_argument("--land", choices=("none", "vertical"), default="none",
+                        help="收尾方式：none=只松手（默认，回放录制里的落地操作）；"
+                             "vertical=补一套空格+双击W（实测不可靠，只留给特殊路线）")
     parser.add_argument("--trim-tail", type=float, default=5.0,
                         help="裁掉录制末尾这几秒（落地后站着不动那段），默认 5 秒")
     parser.add_argument("--walk-via", default="",
@@ -425,7 +426,9 @@ def main() -> int:
                       f"{args.land_above / UNITS_PER_CHI:.0f} 尺 → 停止修正，提前降落，剩下的走路")
                 keys.cancel_play()
                 time.sleep(0.2)
-                _land_safely(keys, grab, read_coords)
+                # 这里不再自己发明落地动作：主人实测「空格+双击W」会触发大轻功前飞，
+                # 反而一路飞到地图边界（2026-12-02）。直接松手，剩下的交给物理/步行。
+                keys.release_all()
                 break
             if gap_now > args.deviation:
                 aborted_reason = (
@@ -434,7 +437,10 @@ def main() -> int:
                 )
                 keys.cancel_play()
                 time.sleep(0.2)
-                _land_safely(keys, grab, read_coords)
+                if args.land == "vertical":
+                    _land_safely(keys, grab, read_coords)
+                else:
+                    keys.release_all()
                 break
     else:
         # 分段回放（实验）：每段原子执行，段间量一次坐标/朝向并纠偏
@@ -462,7 +468,10 @@ def main() -> int:
                     )
                     keys.cancel_play()
                     time.sleep(0.2)
-                    _land_safely(keys, grab, read_coords)
+                    if args.land == "vertical":
+                        _land_safely(keys, grab, read_coords)
+                    else:
+                        keys.release_all()
                     break
                 # 只在「W 按住、真正在轻功里」的时候纠偏：主人录的路线里有几段是
                 # 松开 W 滑行的，滑行中转向不会真正改朝向（要按一次空格才调整），
@@ -483,8 +492,8 @@ def main() -> int:
                                           tol=args.correct_tol * 0.6, rounds=5, fine=False)
             seg_from = seg_to
 
-    if args.no_land:
-        print("（--no-land：录制里已经落地，不再补落地动作）")
+    if args.land == "none":
+        print("（收尾只松手：落地动作按录制回放，不自己补）")
     elif aborted_reason is None and not early_land:
         # 正常结束（含 --max-seconds 截断）：时间线末尾通常是「松 W 转滑行」，
         # 角色还在空中往前飘，必须补一套垂直下落，否则会飘出去或者直接摔下来。
