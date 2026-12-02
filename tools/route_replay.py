@@ -121,8 +121,10 @@ def main() -> int:
                         help="朝向偏差超过多少度才纠（默认 6°）")
     parser.add_argument("--inject-cooldown", type=float, default=1.2,
                         help="两次空中纠偏之间至少隔多久（秒），避免同向按键叠加")
-    parser.add_argument("--land-above", type=float, default=2500.0,
-                        help="横向偏离超过这么多（坐标单位，2500≈38尺）就提前降落，剩下走路；0=关闭")
+    parser.add_argument("--land-above", type=float, default=0.0,
+                        help="横向偏离超过这么多（坐标单位）就提前收手；**默认 0=关闭**。"
+                             "实测：空中松手会直接坠落摔死，继续飞最多把落点飞偏，"
+                             "所以宁可飞偏也不要中途放手（2026-12-02 连摔两次后定的）")
     parser.add_argument("--correct-at", type=float, default=1600.0,
                         help="横向偏离超过这么多（坐标单位，1600≈25尺）才注入纠偏")
     parser.add_argument("--ahead", type=float, default=3.0,
