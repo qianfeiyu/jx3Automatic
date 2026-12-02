@@ -146,6 +146,7 @@ def main() -> int:
         escaped = 0
         best_dh = float("inf")     # 历史最近距离
         stall = 0                  # 连续多少轮没更近
+        wander = 0                 # 连续多少轮「在动但没靠近」
         blocked_count = 0
         round_index = 0
         attempts = 0
@@ -229,9 +230,16 @@ def main() -> int:
             # 「在动但没靠近」（绕路、朝向偏）绝不能标墙——上一版把这种情况也标了，
             # 结果在若兰旁边凭空标出两格假墙（2026-11-30 实测），地图越跑越假。
             if stall >= 2 and moved >= 12:
-                print("     没靠近但在动（可能在绕路/朝向偏），重新规划，不标墙")
-                stall = 0
-                continue
+                wander += 1
+                print(f"     没靠近但在动（{wander}/3，可能在绕路或朝向偏），重新规划")
+                if wander < 3:
+                    stall = 0
+                    continue
+                # 反复「横着走但前进不了」＝前面多半有东西挡着（栏杆、台阶边），
+                # 不能一直绕圈：按撞住处理，标墙 + 脱困（2026-12-02 实测卡在 67 尺来回转）
+                wander = 0
+                print("     连续三轮没靠近 → 按撞住处理")
+                moved = 0.0
             if stall >= 2:
                 moved = 0.0
             # 悬崖检测：一步之内掉太多，说明刚才那一步是在往下跳崖
@@ -245,6 +253,7 @@ def main() -> int:
                 keys.key_up("s")
                 continue
             if moved >= 12:
+                wander = 0
                 continue
 
             # 撞住了：障碍在正前方，把那一格标成墙，下一轮 A* 会自己绕
