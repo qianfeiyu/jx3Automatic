@@ -274,10 +274,19 @@ def main() -> int:
                 keys.key_down("s")
                 time.sleep(0.6)
                 keys.key_up("s")
-            else:
+            elif escaped % 4 == 0:
                 print("     侧移 55 度绕开")
                 keys.turn_key(turn_key_for(55), deg_to_ms(55))
                 time.sleep(0.3)
+                keys.key_down("w")
+                time.sleep(0.8)
+                keys.key_up("w")
+            else:
+                # 掉头重试：最常见的原因是朝向读反了 —— 它以为对着目标，
+                # 实际正对着一堵墙一路走（2026-12-04 太极广场实测）。
+                print("     掉头 180 度重试（怀疑朝向读反了）")
+                keys.turn_key(turn_key_for(180), deg_to_ms(180))
+                time.sleep(0.4)
                 keys.key_down("w")
                 time.sleep(0.8)
                 keys.key_up("w")
