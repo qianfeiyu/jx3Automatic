@@ -59,6 +59,27 @@ MONITOR_EVERY_S = 0.25
 RELEASE_GRACE_S = 1.5
 
 
+def route_is_flight(track: list[tuple[float, float, float]]) -> bool:
+    """路线是飞行还是走路？看**瞬时速度的高分位**，不看平均。
+
+    平均速度会被「站着不动的时长」拉低（A 段平均只有 345 单位/秒，实际是飞的）。
+    飞行的瞬时速度能到 1250~2500 单位/秒；走路封顶约 500。
+    """
+    if len(track) < 4:
+        return False
+    speeds = []
+    for a, b in zip(track, track[1:]):
+        dt = b[0] - a[0]
+        if dt <= 0:
+            continue
+        speeds.append(math.hypot(b[1] - a[1], b[2] - a[2]) / dt)
+    if not speeds:
+        return False
+    speeds.sort()
+    p90 = speeds[int(len(speeds) * 0.9) - 1] if len(speeds) > 3 else speeds[-1]
+    return p90 > 1500.0
+
+
 def _land_safely(keys, grab=None, read_coords=None, log=print) -> None:
     """空中收尾：空格 → 双击 W（进轻功「垂直下落」形态）→ 落地后松 W。
 
@@ -353,6 +374,9 @@ def main() -> int:
         last_inject = -99.0
         last_death_check = -99.0
         launch_origin = None        # 起飞判定：4 秒内必须离开起点
+        # 只有飞行路线才做起飞检测：走路路线 4 秒只挪一两百单位，
+        # 用同一套阈值会把正常走路误判成“起飞失败”（2026-12-04 任务板→柒柒 实测）。
+        is_flight = route_is_flight(route["track"])
         launch_checked = False
         takeoff_retried = False
         while time.time() - started < limit:
@@ -368,7 +392,7 @@ def main() -> int:
             # 继续等下去只是白等 20 秒然后报个「跑完但离终点 600 尺」（实测两次）。
             if launch_origin is None:
                 launch_origin = (current.x, current.y)
-            elif not launch_checked and elapsed >= 4.0:
+            elif not launch_checked and elapsed >= 4.0 and is_flight:
                 launch_checked = True
                 moved_from_start = distance(current.x, current.y, launch_origin[0], launch_origin[1])
                 if moved_from_start < 150:
