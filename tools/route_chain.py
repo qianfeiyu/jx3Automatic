@@ -48,9 +48,10 @@ def load_chain(name: str) -> dict:
         raise ValueError(f"{path} 里没有任何步骤")
     for index, step in enumerate(steps, 1):
         route = str(step.get("route", "")).strip()
-        if not route:
-            raise ValueError(f"第 {index} 步缺 route")
-        if not (ROUTES / route).is_dir():
+        clicks = step.get("click_text") or []
+        if not route and not clicks:
+            raise ValueError(f"第 {index} 步既没有 route 也没有 click_text")
+        if route and not (ROUTES / route).is_dir():
             raise ValueError(f"第 {index} 步的路线不存在：data/flights/{route}")
     return data
 
@@ -64,13 +65,16 @@ def list_chains() -> list[str]:
 def describe(chain: dict) -> str:
     lines = [f"链：{chain.get('name', '未命名')}（{len(chain['steps'])} 步）"]
     for index, step in enumerate(chain["steps"], 1):
-        route = step["route"]
+        route = step.get("route") or "（不飞行）"
+        clicks = step.get("click_text") or []
         walk = step.get("walk_target") or "（不走动）"
         wait = float(step.get("wait_s", 0) or 0)
         via = str(step.get("via", "") or "")
         via_txt = f"（走不通先绕 {via}）" if via else ""
         tail = f" 等 {wait:.0f}s{via_txt}" if wait > 0 else via_txt
-        lines.append(f"  {index}. {route} → {walk}{tail}")
+        names = [c.get("text", "") if isinstance(c, dict) else str(c) for c in clicks]
+        click_txt = f" 点[{'/'.join(names)}]" if names else ""
+        lines.append(f"  {index}. {route} → {walk}{click_txt}{tail}")
     return "\n".join(lines)
 
 
@@ -93,16 +97,44 @@ def clear_ui(log=print) -> None:
         log(f"  → 清弹窗失败（忽略）：{error}")
 
 
+def click_texts(texts: list, dry_run: bool = False) -> int:
+    """依次点屏幕上的文字（例如先点任务名展开详情，再点「接受任务」）。
+
+    每一项可以是字符串，也可以是 {"text": ..., "region": "x,y,w,h"}——
+    **限定区域很重要**：同一个任务名在右侧任务追踪栏里也会出现，
+    不限定就会点到追踪栏上去（2026-12-04 实测）。
+    """
+    for item in texts:
+        if isinstance(item, dict):
+            text = str(item.get("text", ""))
+            region = str(item.get("region", "") or "")
+        else:
+            text = str(item)
+            region = ""
+        cmd = [sys.executable, str(ROOT / "tools" / "click_text.py"), "--text", text]
+        if region:
+            cmd += ["--region", region]
+        if dry_run:
+            cmd.append("--dry-run")
+        print(f"  → 点击「{text}」")
+        result = subprocess.run(cmd, cwd=str(ROOT))
+        if result.returncode != 0:
+            print(f"  ✗ 点不到「{text}」（退出码 {result.returncode}）")
+            return result.returncode
+        time.sleep(0.8)
+    return 0
+
+
 def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     """跑一步，返回退出码。"""
-    route = str(step["route"])
+    route = str(step.get("route", "") or "")
     walk_target = str(step.get("walk_target", "") or "")
     walk_via = str(step.get("via", "") or "")
     wait_s = float(step.get("wait_s", 0) or 0)
 
     cmd = [sys.executable, str(ROOT / "tools" / "route_replay.py"),
            "--route", str(ROUTES / route)]
-    if walk_target:
+    if route and walk_target:
         cmd += ["--walk-target", walk_target]
     if walk_via:
         cmd += ["--walk-via", walk_via]
@@ -117,11 +149,19 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
 
     if not dry_run and step.get("clear_ui", True):
         clear_ui()
-    print(f"  → 回放 {route}" + (f"，落地后走向「{walk_target}」" if walk_target else ""))
-    result = subprocess.run(cmd, cwd=str(ROOT))
-    if result.returncode != 0:
-        print(f"  ✗ 回放失败（退出码 {result.returncode}），链在这里停下")
-        return result.returncode
+
+    clicks = step.get("click_text") or []
+    if clicks:
+        code = click_texts(clicks, dry_run=dry_run)
+        if code != 0:
+            return code
+
+    if route:
+        print(f"  → 回放 {route}" + (f"，落地后走向「{walk_target}」" if walk_target else ""))
+        result = subprocess.run(cmd, cwd=str(ROOT))
+        if result.returncode != 0:
+            print(f"  ✗ 回放失败（退出码 {result.returncode}），链在这里停下")
+            return result.returncode
 
     if wait_s > 0:
         print(f"  → 等 {wait_s:.0f} 秒（进度条/对话）")
