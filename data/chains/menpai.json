@@ -17,7 +17,8 @@
       "wait_s": 2
     },
     {
-      "route": "route_board_to_qiqi_1204-002020"
+      "route": "route_board_to_qiqi_1204-002020",
+      "walk_target": "纯阳日常-柒柒"
     }
   ]
 }
