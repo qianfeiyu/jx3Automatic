@@ -37,6 +37,8 @@ STOP_UNITS = 190.0         # 约 3 尺，进交互范围
 TURN_THRESHOLD = 15.0      # 偏差超过这个角度就先转
 MAX_WALK = 1.2             # 单次最多走这么久，避免冲过头
 CLIFF_DROP = 5000.0        # 一步之内掉这么多单位（≈77 尺）就当悬崖，标记禁行
+CLOSE_UNITS = 600.0        # 6 尺以内：不精调朝向，直接走
+ACCEPT_UNITS = 350.0       # 回合用尽时，5 尺以内也按 F 交差（交互距离实测够得着）
 NAV_MEMORY = ROOT / "data" / "nav" / "learned.json"   # 撞过的墙记在这儿，下次直接用
 
 
@@ -211,7 +213,10 @@ def main() -> int:
                 f"｜航点 ({waypoint[0]:.0f},{waypoint[1]:.0f})｜差 {diff_txt}"
             )
 
-            if diff is not None and abs(diff) > TURN_THRESHOLD:
+            # 已经很近（6 尺内）就不再做精确转向：罗盘本身有 ±10° 量化抖动，
+            # 在这个距离上「转正」的收益远小于浪费的回合——会变成原地反复找方向
+            # （2026-12-04 实机：停在柒柒旁边转了 20 多轮、看日志一串 [ ] 按键）。
+            if diff is not None and abs(diff) > TURN_THRESHOLD and dh > CLOSE_UNITS:
                 # 闭环小步转：开环按毫秒算会转过头（实测同一条命令能差 ±50%）
                 align_bearing(bearing, heading, keys, tol=TURN_THRESHOLD, rounds=3)
                 continue
@@ -306,7 +311,7 @@ def main() -> int:
 
         # 轮次用尽但已经快到了（比如差 2 尺、就差最后一步），按到达算——
         # 再多跑一轮也只是白等（2026-12-02 实测卡在 2.4 尺、只差一个回合）。
-        if best_dh <= max(stop_units * 1.6, grid.cell_units):
+        if best_dh <= max(stop_units * 1.6, grid.cell_units, ACCEPT_UNITS):
             print(f"「{label}」轮次用尽但最近已到 {best_dh / UNITS_PER_CHI:.1f} 尺，按到达处理")
             if interact and not args.no_interact:
                 keys.press(args.key, hold_ms=60)
