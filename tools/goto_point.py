@@ -263,32 +263,41 @@ def main() -> int:
             escaped += 1
             print(f"     撞住了（位移 {moved:.0f}）→ 标记墙 {cell}（累计 {blocked_count} 格）")
             # 标墙之外仍然试一下物理手段：低矮杂物跳一下就过去了，不值得当墙
-            if escaped % 4 == 1:
-                print("     先试跳跃（低矮杂物能跳过去）")
-                do_jump(double=False)
-            elif escaped % 4 == 2:
-                print("     再试二段跳（空中补一下空格，能过更高的杂物）")
-                do_jump(double=True)
-            elif escaped % 4 == 3:
-                print("     退一步换个角度")
+            # 脱困顺序（主人 2026-12-04 指点的关键一条：**贴着墙时先退再转**，
+            # 顺着墙往左右挪是挪不动的）：
+            #   后退 + 左转走一段 → 跳 → 后退 + 右转走一段 → 掉头
+            phase = escaped % 4
+            if phase == 1:
+                print("     后退一步 → 左转再走")
                 keys.key_down("s")
                 time.sleep(0.6)
                 keys.key_up("s")
-            elif escaped % 4 == 0:
-                print("     侧移 55 度绕开")
-                keys.turn_key(turn_key_for(55), deg_to_ms(55))
-                time.sleep(0.3)
+                time.sleep(0.2)
+                keys.turn_key(turn_key_for(-50), deg_to_ms(50))
+                time.sleep(0.2)
                 keys.key_down("w")
-                time.sleep(0.8)
+                time.sleep(1.0)
+                keys.key_up("w")
+            elif phase == 2:
+                print("     试跳跃 / 二段跳（低矮障碍）")
+                do_jump(double=(escaped > 4))
+            elif phase == 3:
+                print("     后退一步 → 右转再走")
+                keys.key_down("s")
+                time.sleep(0.6)
+                keys.key_up("s")
+                time.sleep(0.2)
+                keys.turn_key(turn_key_for(50), deg_to_ms(50))
+                time.sleep(0.2)
+                keys.key_down("w")
+                time.sleep(1.0)
                 keys.key_up("w")
             else:
-                # 掉头重试：最常见的原因是朝向读反了 —— 它以为对着目标，
-                # 实际正对着一堵墙一路走（2026-12-04 太极广场实测）。
                 print("     掉头 180 度重试（怀疑朝向读反了）")
                 keys.turn_key(turn_key_for(180), deg_to_ms(180))
                 time.sleep(0.4)
                 keys.key_down("w")
-                time.sleep(0.8)
+                time.sleep(0.9)
                 keys.key_up("w")
             time.sleep(0.3)
             if blocked_count > 80:
