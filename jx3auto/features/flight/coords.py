@@ -21,9 +21,16 @@ class Coord(NamedTuple):
     ts: float
 
 
+_MAP_PREFIX = re.compile(r"^\s*\[\s*\d+\s*\]")
+
+
 def parse_coord_line(text: str) -> Coord | None:
-    """从一行文本里取前三个数字当 x,y,z。"""
-    nums = _NUM.findall(text or "")
+    """从一行文本里取前三个数字当 x,y,z。
+
+    注意 [7]17626,... 里的 [7] 是地图编号，不是 x！不剥掉会把 x 解析成 7
+    （2026-12-05 实测，纯阳宫某处 y 是 4 位数时暴露）。
+    """
+    nums = _NUM.findall(_MAP_PREFIX.sub("", text or ""))
     if len(nums) < 3:
         return None
     try:
@@ -120,7 +127,23 @@ def parse_coord_tolerant(text: str, hint: "Coord | None" = None) -> Coord | None
     """
     if not text:
         return None
-    digits = "".join(re.findall(r"\d+", text))
+
+    # 优先按逗号切：文本里本来就有分隔符时，直接切最准。
+    # 之前的做法是拿整串数字去搜索所有切法、按「离上一帧近」打分，结果
+    # [7]17626,9146,1159680 被切成 (71762, 69146)——同分时取到了错的那个。
+    parts = re.findall(r"\d+", _MAP_PREFIX.sub("", text))
+    if len(parts) >= 3:
+        try:
+            x, y, z = (int(v) for v in parts[:3])
+        except ValueError:
+            x = y = z = -1
+        if 1_000 <= x <= 200_000 and 1_000 <= y <= 200_000 and 100_000 <= z <= 4_000_000:
+            if hint is None or (
+                abs(z - hint.z) <= 100_000 and abs(x - hint.x) <= 20_000 and abs(y - hint.y) <= 20_000
+            ):
+                return Coord(x, y, z, time.time())
+
+    digits = "".join(re.findall(r"\d+", _MAP_PREFIX.sub("", text)))
     if len(digits) < 15:
         return None
 
