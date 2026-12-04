@@ -33,12 +33,13 @@ from jx3auto.features.flight.targets import load as load_targets  # noqa: E402
 
 UNITS_PER_SECOND = 313.0   # 步行速度（实测 302~324）
 UNITS_PER_CHI = 65.0       # 1 尺 ≈ 65 坐标单位（两点交叉验证：409/6.3=64.9、1364/21=65.0）
-STOP_UNITS = 190.0         # 约 3 尺，进交互范围
+STOP_UNITS = 190.0         # 约 3 尺，进交互范围（实测 2.2~2.7 尺按 F 有效，3.5 尺无效）
 TURN_THRESHOLD = 15.0      # 偏差超过这个角度就先转
 MAX_WALK = 1.2             # 单次最多走这么久，避免冲过头
 CLIFF_DROP = 5000.0        # 一步之内掉这么多单位（≈77 尺）就当悬崖，标记禁行
 CLOSE_UNITS = 600.0        # 6 尺以内：不精调朝向，直接走
-ACCEPT_UNITS = 350.0       # 回合用尽时，5 尺以内也按 F 交差（交互距离实测够得着）
+ACCEPT_UNITS = 200.0       # 回合用尽时，3 尺以内才算到位（实测 3.5 尺按 F 无效）
+
 NAV_MEMORY = ROOT / "data" / "nav" / "learned.json"   # 撞过的墙记在这儿，下次直接用
 
 

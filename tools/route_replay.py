@@ -559,7 +559,7 @@ def main() -> int:
             walk_result = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "goto_point.py"),
                  "--target", args.walk_target,
-                 "--stop-units", "130", "--rounds", str(args.walk_rounds)]
+                 "--stop-units", "170", "--rounds", str(args.walk_rounds)]
                 + (["--via", args.walk_via] if args.walk_via else []),
                 cwd=str(ROOT),
             )
