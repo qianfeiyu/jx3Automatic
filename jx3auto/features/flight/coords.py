@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+import json
 import re
 import time
 from pathlib import Path
@@ -253,10 +254,44 @@ def _read_coords_screen(frame):
     reader = _SCREEN_READER
     if not reader:
         return None
+    # 上一帧坐标落盘：命令行工具每次都是新进程，内存里的 _last 永远是 None，
+    # 连续性检查形同虚设——OCR 把地图编号粘进 x（14453→71453，差 700 尺）也能通过
+    # （2026-12-05 实测：站在抄碑文点却被读成 719 尺外的山上）。
+    if getattr(reader, "_last", None) is None:
+        reader._last = _load_last_coord()
     try:
-        return reader.read(frame)
+        coord = reader.read(frame)
     except Exception:  # noqa: BLE001 - 认字失败不该打断录制
         return None
+    if coord is not None:
+        _save_last_coord(coord)
+    return coord
+
+
+_LAST_COORD_PATH = Path("debug/last_coord.json")
+
+
+def _load_last_coord() -> "Coord | None":
+    try:
+        data = _LAST_COORD_PATH.read_text(encoding="utf-8")
+        raw = json.loads(data)
+        ts = float(raw.get("ts", 0))
+        if time.time() - ts > 900:      # 超过 15 分钟就别拿来当参照了（可能已经飞走了）
+            return None
+        return Coord(float(raw["x"]), float(raw["y"]), float(raw["z"]), ts)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _save_last_coord(coord: "Coord") -> None:
+    try:
+        _LAST_COORD_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _LAST_COORD_PATH.write_text(
+            json.dumps({"x": coord.x, "y": coord.y, "z": coord.z, "ts": coord.ts}),
+            encoding="utf-8",
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
 
 
