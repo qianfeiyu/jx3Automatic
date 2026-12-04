@@ -60,15 +60,24 @@ RELEASE_GRACE_S = 1.5
 
 
 def route_is_flight(track: list[tuple[float, float, float]]) -> bool:
-    """路线是飞行还是走路？看**瞬时速度的高分位**，不看平均。
+    """路线是飞行还是走路？看**平滑后**的瞬时速度高分位。
 
-    平均速度会被「站着不动的时长」拉低（A 段平均只有 345 单位/秒，实际是飞的）。
-    飞行的瞬时速度能到 1250~2500 单位/秒；走路封顶约 500。
+    - 不能看平均速度：会被站桩时长拉低（A 段平均只有 345 单位/秒，实际是飞的）。
+    - 也不能看相邻两点的瞬时速度：坐标 OCR 有几十单位抖动，0.1 秒间隔上抖动
+      放大成上千单位/秒，步行路线会被判成飞行（2026-12-05 实测又踩了一次）。
+      所以按 0.4 秒窗口算位移速度。
+    飞行 1250~2500 单位/秒，走路封顶约 500。
     """
     if len(track) < 4:
         return False
     speeds = []
-    for a, b in zip(track, track[1:]):
+    index = 0
+    for start in range(len(track)):
+        while index < len(track) and track[index][0] - track[start][0] < 0.4:
+            index += 1
+        if index >= len(track):
+            break
+        a, b = track[start], track[index]
         dt = b[0] - a[0]
         if dt <= 0:
             continue
@@ -76,8 +85,8 @@ def route_is_flight(track: list[tuple[float, float, float]]) -> bool:
     if not speeds:
         return False
     speeds.sort()
-    p90 = speeds[int(len(speeds) * 0.9) - 1] if len(speeds) > 3 else speeds[-1]
-    return p90 > 1500.0
+    p90 = speeds[min(len(speeds) - 1, int(len(speeds) * 0.9))]
+    return p90 > 1200.0
 
 
 def _land_safely(keys, grab=None, read_coords=None, log=print) -> None:
