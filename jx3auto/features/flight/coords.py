@@ -133,15 +133,33 @@ def parse_coord_tolerant(text: str, hint: "Coord | None" = None) -> Coord | None
     # [7]17626,9146,1159680 被切成 (71762, 69146)——同分时取到了错的那个。
     parts = re.findall(r"\d+", _MAP_PREFIX.sub("", text))
     if len(parts) >= 3:
-        try:
-            x, y, z = (int(v) for v in parts[:3])
-        except ValueError:
-            x = y = z = -1
-        if 1_000 <= x <= 200_000 and 1_000 <= y <= 200_000 and 100_000 <= z <= 4_000_000:
-            if hint is None or (
-                abs(z - hint.z) <= 100_000 and abs(x - hint.x) <= 20_000 and abs(y - hint.y) <= 20_000
-            ):
-                return Coord(x, y, z, time.time())
+        # OCR 有时把「[7]」认成「7」粘在 x 前面（717637 而不是 17637），
+        # 所以前两位各试去掉 0~2 个开头数字，再按范围 + 连续性挑最像的。
+        best: tuple[float, int, int, int] | None = None
+        for trim_x in (0, 1, 2):
+            for trim_y in (0, 1):
+                raw_x, raw_y, raw_z = parts[0], parts[1], parts[2]
+                if len(raw_x) <= trim_x or len(raw_y) <= trim_y:
+                    continue
+                try:
+                    x = int(raw_x[trim_x:])
+                    y = int(raw_y[trim_y:])
+                    z = int(raw_z)
+                except ValueError:
+                    continue
+                if not (1_000 <= x <= 200_000 and 1_000 <= y <= 200_000 and 100_000 <= z <= 4_000_000):
+                    continue
+                if hint is not None:
+                    if abs(z - hint.z) > 100_000 or abs(x - hint.x) > 20_000 or abs(y - hint.y) > 20_000:
+                        continue
+                    score = abs(z - hint.z) + abs(x - hint.x) * 10 + abs(y - hint.y) * 10
+                else:
+                    # 没有参照时：x 通常是 5 位、y 4~5 位，z 必须 7 位；少裁剪优先
+                    score = abs(len(raw_x[trim_x:]) - 5) * 1_000 + abs(len(raw_y[trim_y:]) - 5) * 500 + trim_x * 10 + trim_y * 10
+                if best is None or score < best[0]:
+                    best = (score, x, y, z)
+        if best is not None:
+            return Coord(best[1], best[2], best[3], time.time())
 
     digits = "".join(re.findall(r"\d+", _MAP_PREFIX.sub("", text)))
     if len(digits) < 15:

@@ -98,8 +98,59 @@ class ScreenCoordReader:
             texts.append(str(row[0] if len(row) == 2 else row[1]))
         return " ".join(texts)
 
+    def read_text_detected(self, frame: np.ndarray, *, region=None) -> str:
+        """整框走「检测+识别」：适合底色变化、字被图标/方括号包围的情况。
+
+        默认的 _default_ocr 用的是 use_det=False（只识别），前提是框已经紧贴数字。
+        走到亮色雪地时坐标条底色一变，只识别会读出「A 10721」这类乱码，
+        而带检测的整框识别反而正确（2026-12-05 实机对比）。
+        """
+        crop = crop_region(frame, region if region is not None else self.region)
+        if crop is None or crop.size == 0:
+            return ""
+        if self._engine is None:
+            from rapidocr_onnxruntime import RapidOCR
+
+            self._engine = RapidOCR()
+        result, _ = self._engine(crop)
+        texts = [str(row[1]) for row in (result or []) if row and len(row) >= 2]
+        return " ".join(texts).strip()
+
     def read(self, frame: np.ndarray) -> Coord | None:
-        """识别坐标。
+        """识别坐标（带一个「固定区域 + 带检测 OCR」的兜底）。"""
+        coord = self._read_inner(frame)
+        if coord is not None:
+            return coord
+        return self._fixed_fallback(frame)
+
+    def _fixed_fallback(self, frame: np.ndarray) -> Coord | None:
+        """最后一道兜底：在几个固定候选框上做「带检测」的整框识别。
+
+        走到亮色地形时坐标条底色会变，锁定框+只识别的组合会读成乱码，
+        而带检测的整框识别能读对。这里只在正常路径全失败时尝试，代价可以接受。
+        """
+        boxes = [
+            self.region,
+            (2260, 230, 320, 80),
+            (2260, 240, 300, 60),
+            (2200, 220, 360, 120),
+        ]
+        for box in boxes:
+            if not box:
+                continue
+            text = clean_coord_text(self.read_text_detected(frame, region=box))
+            if not text:
+                continue
+            coord = self._accept(parse_coord_line(text), strict_parse=True, ignore_continuity=True) or \
+                self._accept(parse_coord_tolerant(text, self._last), ignore_continuity=True)
+            if coord is not None:
+                self._last = coord
+                self._fail_streak = 0
+                return coord
+        return None
+
+    def _read_inner(self, frame: np.ndarray) -> Coord | None:
+        """识别坐标（原主路径）。
 
         先「检测定位」锁定那行的精确框，之后用「只识别」读这个框（快）。
         连续失败（位置漂了）就重新检测。检测约 1.9 秒，只在启动/漂移时发生一次。
@@ -247,7 +298,9 @@ class ScreenCoordReader:
         必须试多个倍率：同一个框在 4.0 倍下会把 z 读成 5 位（24757,12421,15930），
         6.4 倍或二值化才能读全 1159360。
         """
-        scales = [self.scale, self.scale * 1.6, max(4.0, self.scale), 2.0]
+        # 1.0（原尺寸）必须试：坐标条底色一变（比如走到亮色雪地上），
+        # 放大反而把字糊在一起，原尺寸能读、放大读不出（2026-12-05 实机）。
+        scales = [1.0, self.scale, self.scale * 1.6, max(4.0, self.scale), 2.0]
         for scale in scales:
             text = clean_coord_text(self.read_text(frame, region=box, scale=scale))
             if not text:
@@ -255,9 +308,18 @@ class ScreenCoordReader:
             coord = self._accept(
                 parse_coord_line(text), strict_parse=True, ignore_continuity=True
             ) or self._accept(parse_coord_tolerant(text, self._last), ignore_continuity=True)
-            if coord is not None and self._coord_digits(coord) >= 17:
+            # 15 而不是 17：纯阳宫某些位置 y 只有 4 位（x5+y4+z7=16），
+            # 老阈值会把它当「被截断的残值」丢掉，导致整片区域读不到坐标
+            # （2026-12-05 实机：站在雪堆旁连续读到 None）。
+            # 截断保护仍由 _checked 的「位数不能少于上次」兜住。
+            if coord is not None and self._coord_digits(coord) >= 15:
                 return coord
         text = clean_coord_text(self.read_text_binary(frame, region=box))
+        if text:
+            return self._accept(
+                parse_coord_line(text), strict_parse=True, ignore_continuity=True
+            ) or self._accept(parse_coord_tolerant(text, self._last), ignore_continuity=True)
+        text = clean_coord_text(self.read_text_detected(frame, region=box))
         if text:
             return self._accept(
                 parse_coord_line(text), strict_parse=True, ignore_continuity=True
@@ -303,7 +365,10 @@ class ScreenCoordReader:
         # x/y 收紧到 5 位数：实测本作坐标都是 5 位（24719 / 76124 / 18884…），
         # 而 OCR 偶尔会把地图编号的 1 粘到前面（76124 → 176124，6 位）。
         # 这个范围直接把粘位值挡掉，不必再靠「位数只能变多」那套间接判断。
-        if not (10_000 <= coord.x <= 99_999 and 10_000 <= coord.y <= 99_999):
+        # 下限放到 1000：本作坐标不全是 5 位——纯阳宫某处 y 就是 4 位（9327），
+        # 老规则会把整片区域判成读不到（2026-12-05 实机排查）。
+        # 粘位值（76124→176124 这种 6 位）仍由上界 99999 挡住。
+        if not (1_000 <= coord.x <= 99_999 and 1_000 <= coord.y <= 99_999):
             return None
         if not (1_000_000 <= coord.z <= 9_999_999):
             return None
