@@ -321,6 +321,54 @@ def main() -> int:
         is_flight = route_is_flight(route["track"])
         launch_checked = False
         takeoff_retried = False
+
+        def handle_takeoff(current, elapsed):
+            """起飞失败检测 + 脱困重试。
+
+            返回 'continue'（已脱困重放、本轮从头再来）、'break'（两次失败，中止）、
+            None（正常继续监督）。
+            """
+            nonlocal launch_origin, launch_checked, takeoff_retried, started, last_inject, aborted_reason
+            if launch_origin is None:
+                launch_origin = (current.x, current.y)
+                return None
+            if launch_checked or elapsed < 4.0 or not is_flight:
+                return None
+            launch_checked = True
+            moved_from_start = distance(current.x, current.y, launch_origin[0], launch_origin[1])
+            if moved_from_start >= 150:
+                return None
+            # 最常见的原因是紧贴着一棵树/一根柱子：轻功起不来。
+            # 第一次失败先自己脱困再重放一遍（这一轮实际上什么都没发生，
+            # 所以从头重放是安全的）；再失败才真的中止。
+            keys.cancel_play()
+            time.sleep(0.2)
+            if not takeoff_retried:
+                takeoff_retried = True
+                print(f"  起飞失败（只挪了 {moved_from_start:.0f} 单位）→ 退两步换角度再试一次")
+                keys.key_down("s")
+                time.sleep(0.7)
+                keys.key_up("s")
+                keys.turn_key(turn_key_for(55), deg_to_ms(55))
+                time.sleep(0.3)
+                # 脱困转了角度，重放前必须把朝向校回航线方向，
+                # 否则会带着 50 多度偏差起飞、一路飞到偏离上限（实测 72 尺被中止）
+                if route_bearing is not None:
+                    print("  脱困后重新对准航线朝向")
+                    align_bearing(route_bearing, heading, keys, tol=5.0, rounds=6, fine=False)
+                keys.clear_inject()
+                keys.play(timeline)
+                started = time.time()
+                launch_origin = None
+                launch_checked = False
+                last_inject = -99.0
+                return "continue"
+            aborted_reason = (
+                f"没起飞（只挪了 {moved_from_start:.0f} 单位，退过一步仍不行）——"
+                "轻功值不足 / 被树或柱子顶住 / 有弹窗吃按键？"
+            )
+            return "break"
+
         while time.time() - started < limit:
             time.sleep(MONITOR_EVERY_S)
             current = read_coords(grab())
@@ -329,45 +377,12 @@ def main() -> int:
             gap_now = distance_to_path(current.x, current.y, route["track"])
             worst = max(worst, gap_now)
             elapsed = time.time() - started
-            # 起飞检测：录好的路线前几秒就该飞出去。4 秒还没离开原地，
-            # 说明轻功根本没起来（轻功值空、被顶住、有弹窗吃掉按键……），
-            # 继续等下去只是白等 20 秒然后报个「跑完但离终点 600 尺」（实测两次）。
-            if launch_origin is None:
-                launch_origin = (current.x, current.y)
-            elif not launch_checked and elapsed >= 4.0 and is_flight:
-                launch_checked = True
-                moved_from_start = distance(current.x, current.y, launch_origin[0], launch_origin[1])
-                if moved_from_start < 150:
-                    # 最常见的原因是紧贴着一棵树/一根柱子：轻功起不来。
-                    # 第一次失败先自己脱困再重放一遍（这一轮实际上什么都没发生，
-                    # 所以从头重放是安全的）；再失败才真的中止。
-                    keys.cancel_play()
-                    time.sleep(0.2)
-                    if not takeoff_retried:
-                        takeoff_retried = True
-                        print(f"  起飞失败（只挪了 {moved_from_start:.0f} 单位）→ 退两步换角度再试一次")
-                        keys.key_down("s")
-                        time.sleep(0.7)
-                        keys.key_up("s")
-                        keys.turn_key(turn_key_for(55), deg_to_ms(55))
-                        time.sleep(0.3)
-                        # 脱困转了角度，重放前必须把朝向校回航线方向，
-                        # 否则会带着 50 多度偏差起飞、一路飞到偏离上限（实测 72 尺被中止）
-                        if route_bearing is not None:
-                            print("  脱困后重新对准航线朝向")
-                            align_bearing(route_bearing, heading, keys, tol=5.0, rounds=6, fine=False)
-                        keys.clear_inject()
-                        keys.play(timeline)
-                        started = time.time()
-                        launch_origin = None
-                        launch_checked = False
-                        last_inject = -99.0
-                        continue
-                    aborted_reason = (
-                        f"没起飞（只挪了 {moved_from_start:.0f} 单位，退过一步仍不行）——"
-                        "轻功值不足 / 被树或柱子顶住 / 有弹窗吃按键？"
-                    )
-                    break
+            # 起飞检测：录好的路线前几秒就该飞出去（轻功值空/被顶住/弹窗吃按键就起不来）
+            signal = handle_takeoff(current, elapsed)
+            if signal == "continue":
+                continue
+            if signal == "break":
+                break
             if elapsed - last_death_check >= 2.0:
                 last_death_check = elapsed
                 if is_downed(grab()):
