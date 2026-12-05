@@ -141,8 +141,7 @@ class ScreenCoordReader:
             text = clean_coord_text(self.read_text_detected(frame, region=box))
             if not text:
                 continue
-            coord = self._accept(parse_coord_line(text), strict_parse=True, ignore_continuity=True) or \
-                self._accept(parse_coord_tolerant(text, self._last), ignore_continuity=True)
+            coord = self._line_first(text)
             if coord is not None:
                 self._last = coord
                 self._fail_streak = 0
@@ -176,10 +175,7 @@ class ScreenCoordReader:
         best_digits = -1
         for factor in (self.scale, self.scale * 1.6):
             text = clean_coord_text(self.read_text(frame, region=self.region, scale=factor))
-            coord = self._checked(
-                text,
-                self._accept(parse_coord_tolerant(text, self._last) or parse_coord_line(text)),
-            )
+            coord = self._tolerant_first_checked(text)
             if coord is None:
                 continue
             digits = self._coord_digits(coord)
@@ -187,7 +183,7 @@ class ScreenCoordReader:
                 best, best_digits = coord, digits
         if best is None:
             text = clean_coord_text(self.read_text_binary(frame, region=self.region))
-            best = self._checked(text, self._accept(parse_coord_tolerant(text, self._last) or parse_coord_line(text)))
+            best = self._tolerant_first_checked(text)
         if best is not None:
             # 一帧内跳几千单位不可能（最快的大轻功也就 ~2500 单位/秒）。
             # 出现这种跳变，八成是锁错框了：丢掉锁定、重新检测一次再说。
@@ -246,11 +242,7 @@ class ScreenCoordReader:
             text = clean_coord_text(raw_text)
             if not _COORD_SHAPE_RE.search(text):
                 continue
-            coord = self._accept(
-                parse_coord_line(text), strict_parse=True, ignore_continuity=True
-            ) or self._accept(
-                parse_coord_tolerant(text, self._last), ignore_continuity=True
-            )
+            coord = self._line_first(text)
             if coord is None:
                 continue
             # 锁框前先验证：用「只识别」在这个框上重读一次，结果要一致才算锁定成功
@@ -272,10 +264,7 @@ class ScreenCoordReader:
                 verify_text = clean_coord_text(
                     self.read_text(frame, region=candidate, scale=max(4.0, self.scale))
                 )
-                verify = self._checked(
-                    verify_text,
-                    self._accept(parse_coord_line(verify_text), strict_parse=True, ignore_continuity=True),
-                )
+                verify = self._line_first_checked(verify_text)
                 if verify is None:
                     # 验证读不全（常见是末尾漏一位）：用检测结果直接锁定，
                     # 位置照样可信，后续帧继续纠正数值
@@ -305,9 +294,7 @@ class ScreenCoordReader:
             text = clean_coord_text(self.read_text(frame, region=box, scale=scale))
             if not text:
                 continue
-            coord = self._accept(
-                parse_coord_line(text), strict_parse=True, ignore_continuity=True
-            ) or self._accept(parse_coord_tolerant(text, self._last), ignore_continuity=True)
+            coord = self._line_first(text)
             # 15 而不是 17：纯阳宫某些位置 y 只有 4 位（x5+y4+z7=16），
             # 老阈值会把它当「被截断的残值」丢掉，导致整片区域读不到坐标
             # （2026-12-05 实机：站在雪堆旁连续读到 None）。
@@ -316,15 +303,34 @@ class ScreenCoordReader:
                 return coord
         text = clean_coord_text(self.read_text_binary(frame, region=box))
         if text:
-            return self._accept(
-                parse_coord_line(text), strict_parse=True, ignore_continuity=True
-            ) or self._accept(parse_coord_tolerant(text, self._last), ignore_continuity=True)
+            return self._line_first(text)
         text = clean_coord_text(self.read_text_detected(frame, region=box))
         if text:
-            return self._accept(
-                parse_coord_line(text), strict_parse=True, ignore_continuity=True
-            ) or self._accept(parse_coord_tolerant(text, self._last), ignore_continuity=True)
+            return self._line_first(text)
         return None
+
+
+    # --- 解析辅助：把「严格逗号解析 → 容错解析」的三种组合收成方法 ----------
+    def _line_first(self, text: str):
+        """检测/固定框路径：先严格逗号解析，失败再容错解析（不做截断保护）。"""
+        return (
+            self._accept(parse_coord_line(text), strict_parse=True, ignore_continuity=True)
+            or self._accept(parse_coord_tolerant(text, self._last), ignore_continuity=True)
+        )
+
+    def _line_first_checked(self, text: str):
+        """锁框验证路径：严格解析 + 截断保护（位数不能比上次少）。"""
+        return self._checked(
+            text,
+            self._accept(parse_coord_line(text), strict_parse=True, ignore_continuity=True),
+        )
+
+    def _tolerant_first_checked(self, text: str):
+        """锁定框路径：框窄容易丢逗号，容错解析优先，再过截断保护。"""
+        return self._checked(
+            text,
+            self._accept(parse_coord_tolerant(text, self._last) or parse_coord_line(text)),
+        )
 
     @staticmethod
     def _coord_digits(coord: Coord) -> int:
