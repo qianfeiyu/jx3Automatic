@@ -36,22 +36,15 @@ popups:
 shenxing:
   # 技能栏第一个图标（神行千里）
   icon: [1638, 1196]
-  # 左上搜索框 / 搜索建议第一项（2026-10-31 按新赛季面板重新量）
+  # 左上搜索框（搜索建议已改 OCR 按文字找，不再写死坐标）
   search_box: [640, 89]
-  suggestion: [640, 132]
-  # 面板标题模板（「神行足迹」）
-  panel_template: shenxing/panel_title
-  panel_threshold: 0.85
   panel_timeout_s: 6.0
   type_delay_ms: 80
   suggest_wait_s: 1.2
   after_suggest_s: 1.5
-  # 阵营争夺区确认框的「确定」
-  confirm_template: shenxing/confirm_ok
-  confirm_threshold: 0.85
+  # 阵营争夺区确认框（已改 OCR 认「你确定要去」+「确定」按钮）
   confirm_wait_s: 1.2
-  # 神行千里冷却时弹的「消耗并神行」重置界面：命中就结束流程，不消耗道具
-  consume_template: shenxing/consume_ok
+  # 神行千里冷却时的「消耗并神行」界面（已改 OCR 认字，命中即停、不消耗道具）
   after_point_s: 1.2
   cast_s: 10
   # 读条结束后的等待：同地图传送没有过图界面，跨地图要加载，留足余量
