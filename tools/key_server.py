@@ -30,6 +30,76 @@ def log(message: str) -> None:
         handle.write(f"{time.time():.3f} {message}\n")
 
 
+
+
+def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=False):
+    """原子回放一段按键时间线 [seg_from, seg_to)。
+
+    play（整条）与 play_range（分段）共用这一套循环：按毫秒定时按键、运行中注入
+    纠偏（只在整条回放时）、支持取消。分两条命令是历史原因，逻辑本是一份。
+
+    返回补松的键数。
+    """
+    base = time.time()
+    pressed: set[str] = set()
+    cancel_path = ROOT / "debug" / "key_cancel"
+    inject_path = ROOT / "debug" / "key_inject.jsonl"
+    inject_offset = 0
+    for event in events:
+        # 运行中注入：客户端回放期间想纠偏，就往 key_inject.jsonl 追加
+        # {"key":"[","hold_ms":28}；服务端在按键间隙顺手执行，时间线不中断。
+        if allow_inject:
+            try:
+                text = inject_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                text = ""
+            if len(text) > inject_offset:
+                for line in text[inject_offset:].splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        cmd = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    ikey = str(cmd.get("key", ""))
+                    if ikey:
+                        keyboard.press(ikey, hold_ms=int(cmd.get("hold_ms", 30)))
+                        log(f"inject press {ikey}")
+                inject_offset = len(text)
+        # 允许中途取消：客户端中止回放时写 key_cancel，否则 play 会把剩下几十秒
+        # 的按键全部按完（release_all 还排在它后面）。
+        if cancel_path.exists():
+            try:
+                cancel_path.unlink()
+            except OSError:
+                pass
+            log("play cancelled")
+            break
+        try:
+            dt = float(event.get("dt", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if dt < seg_from:
+            continue
+        if seg_to is not None and dt >= seg_to:
+            break
+        delay = (base + dt - seg_from) - time.time()
+        if delay > 0:
+            time.sleep(min(delay, 5.0))
+        key = str(event.get("key", ""))
+        if not key:
+            continue
+        if bool(event.get("down", True)):
+            keyboard.key_down(key)
+            pressed.add(key)
+        else:
+            keyboard.key_up(key)
+            pressed.discard(key)
+    for key in sorted(pressed):
+        keyboard.key_up(key)
+    return len(pressed)
+
 def main() -> int:
     # 必须先声明 DPI 感知：否则 Windows 会把屏幕尺寸报成缩放后的逻辑尺寸（2048×1152），
     # 我们传的游戏坐标（2560×1351 基准）会被算超界、钳到屏幕边缘，点击就落到别处。
@@ -104,66 +174,14 @@ def main() -> int:
 
                 if action == "play":
                     # 原子回放一条按键时间线：客户端只发一条命令，服务端按毫秒执行。
-                    # 为什么要这样：客户端一个键一个键发，每次都要 ensure_foreground +
-                    # 文件轮询，双击 W 的 90ms 间隔会被拖成几百毫秒，疾跑就触发不了。
+                    # 否则每个键都要 ensure_foreground + 文件轮询，双击 W 的 90ms 间隔
+                    # 会被拖成几百毫秒，疾跑就触发不了。
                     ensure_foreground(info.hwnd, timeout_s=1.5)
                     time.sleep(0.15)
-                    events = command.get("events") or []
-                    base = time.time()
-                    pressed: set[str] = set()
-                    cancel_path = ROOT / "debug" / "key_cancel"
-                    inject_path = ROOT / "debug" / "key_inject.jsonl"
-                    inject_offset = 0
-                    for event in events:
-                        # 运行中注入：客户端在回放期间想纠偏，就往这个文件追加
-                        # {"key":"[","hold_ms":28}；服务端在按键间隙顺手执行，
-                        # 时间线不中断（分段回放会造成时间线错位，见 route_replay 注释）
-                        try:
-                            text = inject_path.read_text(encoding="utf-8", errors="ignore")
-                        except OSError:
-                            text = ""
-                        if len(text) > inject_offset:
-                            for line in text[inject_offset:].splitlines():
-                                line = line.strip()
-                                if not line:
-                                    continue
-                                try:
-                                    cmd = json.loads(line)
-                                except json.JSONDecodeError:
-                                    continue
-                                ikey = str(cmd.get("key", ""))
-                                if ikey:
-                                    keyboard.press(ikey, hold_ms=int(cmd.get("hold_ms", 30)))
-                                    log(f"inject press {ikey}")
-                            inject_offset = len(text)
-                        # 允许中途取消：客户端中止回放时写这个文件，
-                        # 否则 play 会把剩下几十秒的按键全部按完（release_all 还排在它后面）
-                        if cancel_path.exists():
-                            try:
-                                cancel_path.unlink()
-                            except OSError:
-                                pass
-                            log("play cancelled")
-                            break
-                        try:
-                            target = base + float(event.get("dt", 0.0))
-                        except (AttributeError, TypeError, ValueError):
-                            continue
-                        delay = target - time.time()
-                        if delay > 0:
-                            time.sleep(min(delay, 5.0))
-                        key = str(event.get("key", ""))
-                        if not key:
-                            continue
-                        if bool(event.get("down", True)):
-                            keyboard.key_down(key)
-                            pressed.add(key)
-                        else:
-                            keyboard.key_up(key)
-                            pressed.discard(key)
-                    for key in sorted(pressed):
-                        keyboard.key_up(key)
-                    log(f"play done {len(events)} 事件（补松 {len(pressed)} 键）")
+                    released = _play_timeline(
+                        keyboard, command.get("events") or [], allow_inject=True
+                    )
+                    log(f"play done {len(command.get('events') or [])} 事件（补松 {released} 键）")
                     continue
 
                 if action == "play_range":
@@ -174,39 +192,7 @@ def main() -> int:
                     events = command.get("events") or []
                     seg_from = float(command.get("from", 0.0))
                     seg_to = float(command.get("to", 1e9))
-                    base = time.time()
-                    pressed: set[str] = set()
-                    cancel_path = ROOT / "debug" / "key_cancel"
-                    for event in events:
-                        try:
-                            dt = float(event.get("dt", 0.0))
-                        except (TypeError, ValueError):
-                            continue
-                        if dt < seg_from:
-                            continue
-                        if dt >= seg_to:
-                            break
-                        if cancel_path.exists():
-                            try:
-                                cancel_path.unlink()
-                            except OSError:
-                                pass
-                            log("play_range cancelled")
-                            break
-                        delay = (base + dt - seg_from) - time.time()
-                        if delay > 0:
-                            time.sleep(min(delay, 5.0))
-                        key = str(event.get("key", ""))
-                        if not key:
-                            continue
-                        if bool(event.get("down", True)):
-                            keyboard.key_down(key)
-                            pressed.add(key)
-                        else:
-                            keyboard.key_up(key)
-                            pressed.discard(key)
-                    for key in sorted(pressed):
-                        keyboard.key_up(key)
+                    _play_timeline(keyboard, events, seg_from=seg_from, seg_to=seg_to)
                     log(f"play_range done [{seg_from:.1f},{seg_to:.1f}) {len(events)} 事件")
                     continue
 
