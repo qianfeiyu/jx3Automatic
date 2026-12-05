@@ -12,13 +12,11 @@ ACTION_DONE = "done"
 ACTION_STOP = "stop"
 ACTION_QUEUE_WAIT = "queue_wait"
 ACTION_LAUNCH_LAUNCHER = "launch_launcher"
-ACTION_SHOW_LAUNCHER = "show_launcher"
 ACTION_CLICK_START = "click_start"
 ACTION_WAIT_UPDATE = "wait_update"
 ACTION_FILL_FORM = "fill_form"
 ACTION_CLICK_LOGIN = "click_login"
 ACTION_PICK_CHARACTER = "pick_character"
-ACTION_ENTER_GAME = "enter_game"
 ACTION_WAIT_LOADING = "wait_loading"
 
 

@@ -257,8 +257,9 @@ class LoginLoop:
     def step(self) -> Decision:
         session = self._ensure_session()
         frame = session.grab() if session is not None else None
-        if session is not None and not self.dry_run:
-            # 进世界后先关「热点推送」等模态弹窗：它们会挡住 HUD，让登录流程一直以为没进世界
+        if session is not None and not self.dry_run and self.stage == "enter":
+            # 「热点推送」这类模态弹窗只在点了「进入游戏」之后出现，会挡住 HUD。
+            # 之前在启动器/登录/选角阶段每轮都白抓图+模板匹配，这里收窄到 enter 阶段。
             frame = close_login_popups(
                 session, project_root(), self.config, self.dry_run, self.shots.save, self.log
             ).frame
@@ -267,16 +268,39 @@ class LoginLoop:
         self.apply(decision, frame)
         return decision
 
+    def _fill_and_submit(self, frame: np.ndarray) -> None:
+        """投密码 + 点登录（一次动作，语义单一）。"""
+        ok = loginform.fill_password(self.session, frame, self.cfg)
+        if not ok:
+            self.log("圆点数量不对，清空重打一次")
+            ok = loginform.fill_password(self.session, frame, self.cfg)
+        if not ok:
+            raise RuntimeError("密码投递后圆点数量不符")
+        self.log("密码已投递，点「登录」")
+        loginform.submit(self.session, self.cfg, self.templates.get("login_button"))
+        self.clicked_login = True
+        self.login_clicked_at = time.time()
+        time.sleep(float(self.cfg.get("after_login_s", 4.0)))
+
+    def _wait_login_result(self) -> None:
+        """已经点过登录、但登录页还在 → 只等结果，超时报错。"""
+        waited = time.time() - (self.login_clicked_at or 0.0)
+        limit = float(self.cfg.get("timeouts", {}).get("login_s", 45.0))
+        if waited > limit:
+            raise RuntimeError(
+                f"点了登录后 {limit:.0f}s 仍停在登录页（密码错误 / 需要验证码 / 账号被占用？）"
+            )
+
     def apply(self, decision: Decision, frame: np.ndarray) -> None:
         action = decision.action
         if action != "wait_loading":
             self.loading_since = None
         if action in ("done", "stop", "queue_wait"):
             return
-        if self.dry_run and action not in ("launch_launcher", "show_launcher", "wait_update"):
+        if self.dry_run and action not in ("launch_launcher", "wait_update"):
             raise DryRunStop(f"dry-run：走到 {self.stage} 阶段，下一步要 {action}，未执行")
 
-        if action == "launch_launcher" or action == "show_launcher":
+        if action == "launch_launcher":
             self.log("准备启动器")
             info = launcher.ensure_launcher(self.config, log=self.log)
             self.launcher_session = GameSession(info, self.input_cfg)
@@ -317,29 +341,13 @@ class LoginLoop:
                 raise RuntimeError(
                     f"客户端 {limit:.0f}s 仍未进世界（既没匹配到 HUD 也没读到坐标）"
                 )
-            time.sleep(float(self.cfg.get("poll_s", 1.0)))
+            # 不在这里睡：run() 的 poll_s 会控制步进节奏，避免双重 sleep
         elif action == "fill_form":
             self.stage = "form"
             if self.clicked_login:
-                waited = time.time() - (self.login_clicked_at or 0.0)
-                limit = float(self.cfg.get("timeouts", {}).get("login_s", 45.0))
-                if waited > limit:
-                    raise RuntimeError(
-                        f"点了登录后 {limit:.0f}s 仍停在登录页（密码错误 / 需要验证码 / 账号被占用？）"
-                    )
-                time.sleep(1.0)
+                self._wait_login_result()
                 return
-            ok = loginform.fill_password(self.session, frame, self.cfg)
-            if not ok:
-                self.log("圆点数量不对，清空重打一次")
-                ok = loginform.fill_password(self.session, frame, self.cfg)
-            if not ok:
-                raise RuntimeError("密码投递后圆点数量不符")
-            self.log("密码已投递，点「登录」")
-            loginform.submit(self.session, self.cfg, self.templates.get("login_button"))
-            self.clicked_login = True
-            self.login_clicked_at = time.time()
-            time.sleep(float(self.cfg.get("after_login_s", 4.0)))
+            self._fill_and_submit(frame)
         elif action == "pick_character":
             self.stage = "select"
             # 选角列表有渲染动画：刚切到这一屏时列表可能还是空的，单次判定会误报
@@ -375,15 +383,6 @@ class LoginLoop:
             self.log("已点「进入游戏」，等进世界")
             self.stage = "enter"
             time.sleep(float(self.cfg.get("after_enter_s", 5.0)))
-        elif action == "enter_game":
-            self.stage = "enter"
-            if not charselect.enter_game(
-                self.session, self.cfg, self.templates.get("enter_game"), self.threshold
-            ):
-                raise RuntimeError("点不到「进入游戏」")
-            self.clicked_enter_at = time.time()
-            self.log("已点「进入游戏」")
-
     def close(self) -> None:
         """目前没有长连接要断；留给以后。"""
         return None
