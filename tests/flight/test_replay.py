@@ -28,6 +28,8 @@ from jx3auto.features.flight.replay import (
     load_track,
     start_ok,
     timeline_duration,
+    first_clustered_key,
+    prepare_route,
 )
 
 
@@ -361,3 +363,49 @@ def test_long_route_still_uses_established_flight_direction():
         track.append((2.0 + i, 1000.0, 2000.0 + i * 500.0))
     got = initial_bearing(track)
     assert got is not None and abs(got) < 25.0
+
+
+def make_route(timeline, track):
+    return {
+        "dir": "test",
+        "timeline": timeline,
+        "track": track,
+        "duration": timeline_duration(timeline),
+        "held": held_keys(timeline),
+        "usable": True,
+    }
+
+
+def test_first_clustered_key_ignores_lone_tap():
+    """开头孤立的 W 按下+松开（相隔几毫秒）不算起手，真正的起手在 33 秒。"""
+    timeline = [
+        {"dt": 0.0, "key": "w", "down": True},
+        {"dt": 0.005, "key": "w", "down": False},
+        {"dt": 33.0, "key": "w", "down": True},
+        {"dt": 33.09, "key": "w", "down": False},
+        {"dt": 33.2, "key": "space", "down": True},
+    ]
+    assert first_clustered_key(timeline) == 33.0
+
+
+def test_prepare_route_trims_idle_head():
+    """开头 0ms 孤立误触 + 33 秒站桩，prepare_route 应剪掉站桩段、保留起手。"""
+    timeline = [
+        {"dt": 0.0, "key": "w", "down": True},
+        {"dt": 0.005, "key": "w", "down": False},   # 孤立误触
+        {"dt": 33.0, "key": "w", "down": True},
+        {"dt": 33.09, "key": "w", "down": False},
+        {"dt": 33.18, "key": "w", "down": True},    # 双击 W 起手
+        {"dt": 33.3, "key": "w", "down": False},
+        {"dt": 34.0, "key": "w", "down": True},     # 按住 W 飞
+        {"dt": 38.0, "key": "w", "down": False},
+    ]
+    track = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (20.0, 0.0, 0.0),
+             (33.0, 0.0, 0.0), (33.2, 400.0, 0.0), (33.4, 800.0, 0.0),
+             (34.0, 2000.0, 0.0), (38.0, 4000.0, 0.0)]
+    original_duration = timeline_duration(timeline)
+    route = prepare_route(make_route(timeline, track), log=lambda *_a, **_k: None)
+    dts = [e["dt"] for e in route["timeline"]]
+    # 0ms 的孤立误触没了，第一个事件是起手的 W（dt 已经很小）
+    assert dts[0] < 1.0 and route["timeline"][0]["key"] == "w"
+    assert route["duration"] < original_duration

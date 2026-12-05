@@ -36,22 +36,17 @@ from jx3auto.features.flight.replay import (  # noqa: E402
     DEVIATION_LIMIT_UNITS,
     START_TOLERANCE_UNITS,
     aim_point,
-    arrival_time,
     bearing_between,
     correction_angle,
     inject_hold,
     distance,
     distance_to_path,
     held_at,
-    held_keys,
-    sanitize_timeline,
-    trim_tail,
     expected_position,
-    find_takeoff,
     initial_bearing,
     load_route,
+    prepare_route,
     start_ok,
-    trim_route,
 )
 
 UNITS_PER_CHI = 65.0
@@ -186,76 +181,14 @@ def main() -> int:
     # 真正的终点（裁尾巴之前记下，落地后要朝它走）
     route_end = route["track"][-1] if route["track"] else None
 
-    # 先剔除「滑行中按空格」——回放时会触发大提升，2026-11-25 差点摔死
-    if route["timeline"]:
-        cleaned, dropped = sanitize_timeline(route["timeline"])
-        if dropped:
-            print(f"剔除 {dropped} 个「滑行中按空格」事件（回放时会触发大提升，危险）")
-            route = dict(route, timeline=cleaned, held=held_keys(cleaned))
-            timeline = cleaned
-
-    # 录制的开头常常是先站着不动（等提示音），那段不该算进路线。
-    # 剪切点取「开始移动」和「第一个按键」里更早的那个——否则会把双击 W 剪掉
-    # （移动检测要等速度起来，比按键晚 1.5 秒左右）。
-    if not args.no_trim:
-        takeoff_at = find_takeoff(route["track"])
-        # 找「第一个成簇的按键」，不是「第一个按键」：录制开头常常有个孤立的
-        # 误触（比如 0ms 按了一下 W），真正的起手在几十秒之后。
-        # 用孤立按键当锚点会把站桩段全留下，回放时白白站着（2026-12-02 实测挡了 33 秒）。
-        first_key = None
-        events = route["timeline"]
-        for index, row in enumerate(events):
-            window = events[index + 1 : index + 4]
-            # 要求「它和后面第 2 个事件也在 2 秒内」才算成簇：
-            # 孤立的误触常常是一对按下+松开（相隔几毫秒），下一对却在半分钟后。
-            if len(window) >= 2 and (window[1]["dt"] - row["dt"]) <= 2.0:
-                first_key = row["dt"]
-                break
-        if first_key is None and events:
-            first_key = events[0]["dt"]
-        candidates = [v for v in (takeoff_at, first_key) if v is not None]
-        if candidates:
-            cut = max(0.0, min(candidates) - 0.15)
-            if cut > 0.5:
-                before = route["duration"]
-                route = trim_route(route, cut)
-                timeline = route["timeline"]
-                print(f"自动剪掉开头 {cut:.1f} 秒（站着不动那段）：时长 {before:.1f} → {route['duration']:.1f} 秒")
-
-    # 优先按「到达终点」裁：落地后往往又走了几步、还站着等很久。
-    # 只要算得出到达时刻就只信它，绝不再叠加固定裁剪——否则会把降落段剪掉
-    # （2026-11-26 实测：固定裁 5 秒把 13 秒的短路线只剩 5.1 秒，末尾 W 还按着）。
-    arrived = None if args.no_trim else arrival_time(route["track"])
-    if arrived is not None:
-        if route["duration"] - arrived > 0.3:
-            before = route["duration"]
-            route = trim_tail(route, route["duration"] - arrived - 1.0)
-            timeline = route["timeline"]
-            print(f"按「到达终点」裁掉末尾 {before - route['duration']:.1f} 秒："
-                  f"时长 {before:.1f} → {route['duration']:.1f} 秒")
-        else:
-            print("到达即结束，末尾无需裁剪")
-    elif not args.no_trim and args.trim_tail > 0 and route["duration"] > args.trim_tail + 5:
-        cut_at = route["duration"] - args.trim_tail
-        tail = [p for p in route["track"] if p[0] >= cut_at]
-        still = True
-        if len(tail) >= 2:
-            span = max(math.hypot(b[1] - a[1], b[2] - a[2]) for a, b in zip(tail, tail[1:]))
-            still = span < 800.0
-        if still:
-            before = route["duration"]
-            route = trim_tail(route, args.trim_tail)
-            timeline = route["timeline"]
-            print(f"裁掉末尾 {args.trim_tail:.0f} 秒（落地后站着那段）：时长 {before:.1f} → {route['duration']:.1f} 秒")
-        else:
-            print(f"末尾 {args.trim_tail:.0f} 秒还在移动（可能在降落），不裁")
-
-    if args.extra_tail > 0 and route["duration"] > args.extra_tail + 3:
-        before = route["duration"]
-        route = trim_tail(route, args.extra_tail)
-        timeline = route["timeline"]
-        print(f"再额外裁掉末尾 {args.extra_tail:.1f} 秒（落地后走过去那段）："
-              f"时长 {before:.1f} → {route['duration']:.1f} 秒")
+    # 清洗管线：剔滑行空格 → 剪站桩开头 → 按到达剪尾 → 可选额外剪尾
+    route = prepare_route(
+        route,
+        no_trim=args.no_trim,
+        trim_tail_s=args.trim_tail,
+        extra_tail_s=args.extra_tail,
+    )
+    timeline = route["timeline"]
 
     end = route_end or route["track"][-1]
     print(f"路线：{route['dir']}")

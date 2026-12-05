@@ -308,6 +308,89 @@ def trim_route(route: dict, start_seconds: float) -> dict:
                 held=held_keys(timeline))
 
 
+def first_clustered_key(timeline: list[dict]) -> float | None:
+    """找「第一个成簇的按键」的时刻，忽略开头孤立的误触。
+
+    录制开头常有 0ms 按了一下 W 就松（孤立一对），真正的起手在几十秒之后。
+    用孤立按键当锚点会把站桩段全留下，回放时白白站着（2026-12-02 实测挡了 33 秒）。
+    判定：这个事件和它后面第 2 个事件也在 2 秒内，才算「成簇」。
+    """
+    for index, row in enumerate(timeline):
+        window = timeline[index + 1 : index + 4]
+        if len(window) >= 2 and (window[1]["dt"] - row["dt"]) <= 2.0:
+            return row["dt"]
+    return timeline[0]["dt"] if timeline else None
+
+
+def prepare_route(
+    route: dict,
+    *,
+    no_trim: bool = False,
+    trim_tail_s: float = 5.0,
+    extra_tail_s: float = 0.0,
+    log=print,
+) -> dict:
+    """回放前的清洗管线：剔滑行空格 → 剪站桩开头 → 按到达剪尾 → 可选额外剪尾。
+
+    原来这段是散在 tools/route_replay.py main() 里 60 多行、四段各带一句「某天
+    实测」注释的逻辑。收进来成纯函数，行为不变，方便单测钉住每段。
+    """
+    # 1. 剔除「滑行中按空格」——回放时会触发大提升，2026-11-25 差点摔死
+    if route["timeline"]:
+        cleaned, dropped = sanitize_timeline(route["timeline"])
+        if dropped:
+            log(f"剔除 {dropped} 个「滑行中按空格」事件（回放时会触发大提升，危险）")
+            route = dict(route, timeline=cleaned, held=held_keys(cleaned))
+
+    if no_trim:
+        return route
+
+    # 2. 剪掉开头站桩段。剪切点取「开始移动」和「第一个成簇按键」里更早的那个
+    takeoff_at = find_takeoff(route["track"])
+    first_key = first_clustered_key(route["timeline"])
+    candidates = [v for v in (takeoff_at, first_key) if v is not None]
+    if candidates:
+        cut = max(0.0, min(candidates) - 0.15)
+        if cut > 0.5:
+            before = route["duration"]
+            route = trim_route(route, cut)
+            log(f"自动剪掉开头 {cut:.1f} 秒（站着不动那段）：时长 {before:.1f} → {route['duration']:.1f} 秒")
+
+    # 3. 优先按「到达终点」裁尾；算不出到达才退回固定裁剪。
+    #    只信到达时刻，绝不再叠加固定裁剪——否则会把降落段剪掉（2026-11-26 实测）。
+    arrived = arrival_time(route["track"])
+    if arrived is not None:
+        if route["duration"] - arrived > 0.3:
+            before = route["duration"]
+            route = trim_tail(route, route["duration"] - arrived - 1.0)
+            log(f"按「到达终点」裁掉末尾 {before - route['duration']:.1f} 秒："
+                f"时长 {before:.1f} → {route['duration']:.1f} 秒")
+        else:
+            log("到达即结束，末尾无需裁剪")
+    elif trim_tail_s > 0 and route["duration"] > trim_tail_s + 5:
+        cut_at = route["duration"] - trim_tail_s
+        tail = [p for p in route["track"] if p[0] >= cut_at]
+        still = True
+        if len(tail) >= 2:
+            span = max(math.hypot(b[1] - a[1], b[2] - a[2]) for a, b in zip(tail, tail[1:]))
+            still = span < 800.0
+        if still:
+            before = route["duration"]
+            route = trim_tail(route, trim_tail_s)
+            log(f"裁掉末尾 {trim_tail_s:.0f} 秒（落地后站着那段）：时长 {before:.1f} → {route['duration']:.1f} 秒")
+        else:
+            log(f"末尾 {trim_tail_s:.0f} 秒还在移动（可能在降落），不裁")
+
+    # 4. 额外裁尾（落地后走过去那段，交给 goto_point 走）
+    if extra_tail_s > 0 and route["duration"] > extra_tail_s + 3:
+        before = route["duration"]
+        route = trim_tail(route, extra_tail_s)
+        log(f"再额外裁掉末尾 {extra_tail_s:.1f} 秒（落地后走过去那段）："
+            f"时长 {before:.1f} → {route['duration']:.1f} 秒")
+
+    return route
+
+
 def bearing_between(from_xy: tuple[float, float], to_xy: tuple[float, float]) -> float:
     """两点之间的罗盘方位（0=北，顺时针）。"""
     dx = to_xy[0] - from_xy[0]
