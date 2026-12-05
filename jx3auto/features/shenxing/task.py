@@ -25,12 +25,33 @@ from jx3auto.core.run import (
     new_run_dir,
     project_root,
     resolve_template,
-    wait_for_template,
 )
 from jx3auto.core.session import GameSession, find_game_window
+from jx3auto.core.ocr import find_text, has_text
 from jx3auto.core.vision import best_match, load_template
 
+def _wait_for_text(session: GameSession, text: str, timeout_s: float,
+                    region: tuple[int, int, int, int] | None = None,
+                    interval_s: float = 0.8) -> "np.ndarray | None":
+    """轮询直到 OCR 认到指定文字，返回那一帧；超时返回 None。"""
+    import numpy as np
+    deadline = time.time() + max(0.1, timeout_s)
+    last: np.ndarray | None = None
+    while True:
+        frame = session.grab()
+        last = frame
+        if has_text(frame, text, region):
+            return frame
+        if time.time() > deadline:
+            return None
+        time.sleep(interval_s)
+
+
 Point = tuple[int, int]
+
+# 神行足迹标题在面板顶部；确认框「你确定要去…」在中部（2026-12-05 OCR 实测坐标）
+TITLE_REGION = (0, 0, 2560, 160)
+CONFIRM_REGION = (600, 540, 1400, 300)
 
 
 def _pair(value: Any, default: Point | None = None) -> Point | None:
@@ -92,16 +113,6 @@ def run(
     frame = session.grab()
     shots.save("00_base.png", frame)
 
-    title_tpl = load_template(resolve_template(root, cfg.get("panel_template", "shenxing/panel_title")))
-
-    confirm_tpl = None
-    confirm_name = cfg.get("confirm_template")
-    if confirm_name:
-        try:
-            confirm_tpl = load_template(resolve_template(root, confirm_name))
-        except FileNotFoundError:
-            confirm_tpl = None
-
     consume_tpl = None
     consume_name = cfg.get("consume_template", "")
     if consume_name:
@@ -111,16 +122,17 @@ def run(
             consume_tpl = None
 
     # 1. 打开面板（已开着就关掉重开，确保回到世界地图顶层）
-    if best_match(frame, title_tpl, threshold) is not None:
+    # 标题用 OCR 认（模板会漂，panel_title 已经堆到 old4）
+    if has_text(frame, "神行足迹", TITLE_REGION):
         log("面板已打开，先关掉重开，确保从世界地图开始")
         session.click_client(*icon)
         time.sleep(0.8)
     log(f"点击神行千里图标 {icon}")
     session.click_client(*icon)
-    match, panel_frame = wait_for_template(session, title_tpl, panel_timeout, threshold=threshold)
+    panel_frame = _wait_for_text(session, "神行足迹", panel_timeout, region=TITLE_REGION)
     if panel_frame is not None:
         shots.save("01_panel.png", panel_frame)
-    if match is None:
+    if panel_frame is None:
         return TaskResult(False, "神行千里面板未打开（没找到「神行足迹」标题）", run_dir, shots.paths)
 
     if dry_run:
@@ -151,12 +163,12 @@ def run(
     frame = session.grab()
     shots.save("02_after_suggest.png", frame)
     confirmed = False
-    if confirm_tpl is not None:
-        hit = best_match(frame, confirm_tpl, threshold=float(cfg.get("confirm_threshold", 0.85)))
-        if hit is not None:
+    if has_text(frame, "你确定要去", CONFIRM_REGION):
+        ok = find_text(frame, "确定", CONFIRM_REGION, exact=True)
+        if ok is not None:
             confirmed = True
-            log(f"出现确认框，点「确定」 {hit.center}")
-            session.click_client(*hit.center)
+            log(f"出现确认框，点「确定」 {ok}")
+            session.click_client(*ok)
             time.sleep(confirm_wait)
 
     # 5. 确认后进入该地图的传送点选择；安全区则已经直接开始读条（这时不能乱点，会打断）
@@ -182,7 +194,7 @@ def run(
     # 7. 校验：面板应已关闭
     frame = session.grab()
     shots.save("04_arrived.png", frame)
-    if best_match(frame, title_tpl, threshold) is not None:
+    if has_text(frame, "神行足迹", TITLE_REGION):
         return TaskResult(False, "传送后神行千里面板仍在（可能没点中传送点，或确认框没处理）", run_dir, shots.paths)
 
     label = dest.get("name") or key
