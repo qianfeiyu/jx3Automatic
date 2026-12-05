@@ -24,11 +24,9 @@ from jx3auto.core.run import (
     elevation_error,
     new_run_dir,
     project_root,
-    resolve_template,
 )
 from jx3auto.core.session import GameSession, find_game_window
 from jx3auto.core.ocr import find_text, has_text
-from jx3auto.core.vision import best_match, load_template
 
 def _wait_for_text(session: GameSession, text: str, timeout_s: float,
                     region: tuple[int, int, int, int] | None = None,
@@ -52,6 +50,7 @@ Point = tuple[int, int]
 # 神行足迹标题在面板顶部；确认框「你确定要去…」在中部（2026-12-05 OCR 实测坐标）
 TITLE_REGION = (0, 0, 2560, 160)
 CONFIRM_REGION = (600, 540, 1400, 300)
+SUGGEST_REGION = (560, 105, 300, 160)   # 搜索建议下拉框（搜索框正下方，避开搜索框里的字）
 
 
 def _pair(value: Any, default: Point | None = None) -> Point | None:
@@ -89,10 +88,8 @@ def run(
 
     icon = _pair(cfg.get("icon"), (1638, 1196))
     search_box = _pair(cfg.get("search_box"), (614, 91))
-    suggestion = _pair(cfg.get("suggestion"), (630, 129))
     point = _pair(dest.get("teleport_point"))
 
-    threshold = float(cfg.get("panel_threshold", 0.85))
     panel_timeout = float(cfg.get("panel_timeout_s", 6.0))
     type_delay = int(cfg.get("type_delay_ms", 80))
     suggest_wait = float(cfg.get("suggest_wait_s", 1.2))
@@ -112,14 +109,6 @@ def run(
 
     frame = session.grab()
     shots.save("00_base.png", frame)
-
-    consume_tpl = None
-    consume_name = cfg.get("consume_template", "")
-    if consume_name:
-        try:
-            consume_tpl = load_template(resolve_template(root, consume_name))
-        except FileNotFoundError:
-            consume_tpl = None
 
     # 1. 打开面板（已开着就关掉重开，确保回到世界地图顶层）
     # 标题用 OCR 认（模板会漂，panel_title 已经堆到 old4）
@@ -154,9 +143,14 @@ def run(
     post_text(session.info.hwnd, search, delay_ms=type_delay)
     time.sleep(suggest_wait)
 
-    # 3. 点第一项搜索建议
-    log(f"点击搜索建议 {suggestion}")
-    session.click_client(*suggestion)
+    # 3. 点搜索建议：下拉框在搜索框正下方，按文字找（写死坐标会漂）
+    suggest_frame = session.grab()
+    shots.save("01b_suggest.png", suggest_frame)
+    pick = find_text(suggest_frame, search, SUGGEST_REGION)
+    if pick is None:
+        return TaskResult(False, f"搜索建议里没找到「{search}」", run_dir, shots.paths)
+    log(f"点击搜索建议「{search}」 {pick}")
+    session.click_client(*pick)
     time.sleep(after_suggest)
 
     # 4. 阵营争夺区确认框（有就点确定）
@@ -179,10 +173,10 @@ def run(
         frame = session.grab()
         shots.save("03_point.png", frame)
         # 神行千里在冷却时，会弹「消耗并神行」的重置界面：按约定直接停流程，通知用户
-        if consume_tpl is not None and best_match(frame, consume_tpl, threshold) is not None:
+        if has_text(frame, "消耗并神行", CONFIRM_REGION):
             return TaskResult(
                 False,
-                "神行千里冷却中（15 分钟）：出现「消耗并神行」重置界面，流程已停止，等你处理。",
+                "神行千里冷却中：出现「消耗并神行」界面，流程已停止，等你处理。",
                 run_dir,
                 shots.paths,
             )
