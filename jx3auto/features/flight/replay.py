@@ -322,6 +322,29 @@ def first_clustered_key(timeline: list[dict]) -> float | None:
     return timeline[0]["dt"] if timeline else None
 
 
+def route_has_takeoff(timeline: list[dict]) -> bool:
+    """时间线里有没有「双击 W + 空格」的大轻功起手。
+
+    光看速度会漏掉「走 12 秒 + 末尾飞 3 秒」的混合路线：p90 速度被走路拉低，
+    判成纯走路，于是跳过大轻功那段的起飞检测/监督。这里直接认起手按键模式：
+    双击 W（250ms 内）后 1 秒内、按住 W 时按了空格。
+    """
+    for i in range(len(timeline) - 2):
+        a, b, c = timeline[i], timeline[i + 1], timeline[i + 2]
+        if not (a["key"] == "w" and a["down"]
+                and b["key"] == "w" and not b["down"]
+                and c["key"] == "w" and c["down"]):
+            continue
+        if c["dt"] - a["dt"] > 0.25:
+            continue
+        for j in range(i + 3, min(len(timeline), i + 15)):
+            if timeline[j]["key"] == "space" and timeline[j]["down"]:
+                if timeline[j]["dt"] - c["dt"] <= 1.0:
+                    return True
+                break
+    return False
+
+
 def prepare_route(
     route: dict,
     *,

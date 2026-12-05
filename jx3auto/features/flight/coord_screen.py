@@ -378,24 +378,27 @@ class ScreenCoordReader:
             return None
         if not (1_000_000 <= coord.z <= 9_999_999):
             return None
-        if not ignore_continuity and self._last is not None:
-            # 0.2 秒内高度不可能变化超过 25 米：转置噪声（1159360→1193609，差 34 米）
-            # 就是被这一条挡住的。真正的空中机动单次也只有十几米。
-            # 但阈值必须随时间放大：斜降/坠落时相邻两次读数可能隔 0.5 秒以上，
-            # 固定 25 米会把合法读数全部拒收，而 _last 又不更新 → 永久瞎掉
-            # （2026-11-22 就是这样一路飞到摔死）。按时间给额度，最少 25 米。
-            last_ts = getattr(self._last, "ts", None)
+        last = self._last
+        if last is not None:
+            # 0.2 秒内高度不可能变化超过 25 米；阈值随时间放大（斜降/坠落时相邻
+            # 读数可能隔 0.5 秒以上），按时间给额度、最少 25 米。
+            last_ts = getattr(last, "ts", None)
             elapsed = max(0.2, float(getattr(coord, "ts", 0.0)) - float(last_ts)) if last_ts else 0.2
-            elapsed = min(elapsed, 3.0)
-            allowed_z = max(25_000.0, 120_000.0 * elapsed)
-            if abs(coord.z - self._last.z) > allowed_z:
-                return None
-            # 水平也做一次「按速度」的连续性检查：OCR 偶尔会把地图编号的 1 粘到 x 上
-            # （25078 → 125078，一次偏 100000 单位）。按最大 4000 单位/秒 + 400 余量算，
-            # 正常飞行（实测 1250 单位/秒）绝不会被挡，粘位的值一定被挡。
-            allowed_xy = 400.0 + 4000.0 * elapsed
-            if abs(coord.x - self._last.x) > allowed_xy or abs(coord.y - self._last.y) > allowed_xy:
-                return None
+            # ignore_continuity 本意是「信任检测结果、允许大跨度」，但跨度也得有物理
+            # 上限——否则截断残值（24762→4762，差 20000 单位）和假跳变会从检测/固定框
+            # 路径漏进来（2026-12-06 实测：30 尺的真人飞行被录成 316 尺）。
+            # 规则：上一帧只要在 5 秒内，就仍做连续性检查；超过 5 秒（重新检测/长时间
+            # 没读）才跳过、允许从头接受，这样既挡假值又不会死锁。
+            if not ignore_continuity or elapsed <= 5.0:
+                elapsed = min(elapsed, 3.0)
+                allowed_z = max(25_000.0, 120_000.0 * elapsed)
+                if abs(coord.z - last.z) > allowed_z:
+                    return None
+                # 水平按最大 4000 单位/秒 + 400 余量：正常飞行（实测 1250 单位/秒）
+                # 不会误伤，粘位/截断/假跳变一定被挡。
+                allowed_xy = 400.0 + 4000.0 * elapsed
+                if abs(coord.x - last.x) > allowed_xy or abs(coord.y - last.y) > allowed_xy:
+                    return None
         # 位数基准只跟着「被接受的坐标」走（见 _checked 的说明）
         self._last_digits = self._coord_digits(coord)
         return coord

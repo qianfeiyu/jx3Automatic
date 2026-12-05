@@ -46,6 +46,7 @@ from jx3auto.features.flight.replay import (  # noqa: E402
     initial_bearing,
     load_route,
     prepare_route,
+    route_has_takeoff,
     start_ok,
 )
 
@@ -54,13 +55,15 @@ MONITOR_EVERY_S = 0.25
 RELEASE_GRACE_S = 1.5
 
 
-def route_is_flight(track: list[tuple[float, float, float]]) -> bool:
-    """路线是飞行还是走路？看**平滑后**的瞬时速度高分位。
+
+def route_is_flight(track: list[tuple[float, float, float]], timeline: list[dict] | None = None) -> bool:
+    """路线是飞行还是走路？看**平滑后**的瞬时速度高分位 + 起手按键模式。
 
     - 不能看平均速度：会被站桩时长拉低（A 段平均只有 345 单位/秒，实际是飞的）。
     - 也不能看相邻两点的瞬时速度：坐标 OCR 有几十单位抖动，0.1 秒间隔上抖动
       放大成上千单位/秒，步行路线会被判成飞行（2026-12-05 实测又踩了一次）。
       所以按 0.4 秒窗口算位移速度。
+    - 速度分位会漏掉「走+飞」混合路线，再补一个起手按键模式（双击 W + 空格）。
     飞行 1250~2500 单位/秒，走路封顶约 500。
     """
     if len(track) < 4:
@@ -78,10 +81,12 @@ def route_is_flight(track: list[tuple[float, float, float]]) -> bool:
             continue
         speeds.append(math.hypot(b[1] - a[1], b[2] - a[2]) / dt)
     if not speeds:
-        return False
+        return bool(timeline) and route_has_takeoff(timeline)
     speeds.sort()
     p90 = speeds[min(len(speeds) - 1, int(len(speeds) * 0.9))]
-    return p90 > 1200.0
+    if p90 > 1200.0:
+        return True
+    return bool(timeline) and route_has_takeoff(timeline)
 
 
 def _land_safely(keys, grab=None, read_coords=None, log=print) -> None:
@@ -318,7 +323,7 @@ def main() -> int:
         launch_origin = None        # 起飞判定：4 秒内必须离开起点
         # 只有飞行路线才做起飞检测：走路路线 4 秒只挪一两百单位，
         # 用同一套阈值会把正常走路误判成“起飞失败”（2026-12-04 任务板→柒柒 实测）。
-        is_flight = route_is_flight(route["track"])
+        is_flight = route_is_flight(route["track"], timeline)
         launch_checked = False
         takeoff_retried = False
 

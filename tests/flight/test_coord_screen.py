@@ -114,3 +114,23 @@ def test_reader_reset_clears_lock():
     reader._last = None
     reader.reset()
     assert reader.region is None
+
+
+def test_continuity_applies_even_in_detect_path():
+    """截断残值 24762→4762 差 20000 单位，检测路径（ignore_continuity）也要挡。"""
+    from jx3auto.features.flight.coords import Coord
+    reader = ScreenCoordReader((0, 0, 40, 20), ocr_fn=lambda _img: "")
+    reader._last = Coord(24762.0, 12443.0, 1159104.0, ts=1790000000.0)
+    reader._last_digits = reader._coord_digits(reader._last)
+    # 同一时刻的截断残值：差 20000 单位，即使 ignore_continuity=True 也要拒
+    glitch = Coord(4762.0, 12443.0, 1159104.0, ts=1790000000.1)
+    assert reader._accept(glitch, ignore_continuity=True) is None
+
+
+def test_stale_last_allows_fresh_read_in_detect_path():
+    """上一帧超过 5 秒（重新检测），ignore_continuity 应允许从头接受。"""
+    from jx3auto.features.flight.coords import Coord
+    reader = ScreenCoordReader((0, 0, 40, 20), ocr_fn=lambda _img: "")
+    reader._last = Coord(24762.0, 12443.0, 1159104.0, ts=1790000000.0)
+    fresh = Coord(36000.0, 40000.0, 1159104.0, ts=1790000010.0)  # 10 秒后、飞了很远
+    assert reader._accept(fresh, ignore_continuity=True) is not None

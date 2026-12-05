@@ -30,6 +30,7 @@ from jx3auto.features.flight.replay import (
     timeline_duration,
     first_clustered_key,
     prepare_route,
+    route_has_takeoff,
 )
 
 
@@ -409,3 +410,24 @@ def test_prepare_route_trims_idle_head():
     # 0ms 的孤立误触没了，第一个事件是起手的 W（dt 已经很小）
     assert dts[0] < 1.0 and route["timeline"][0]["key"] == "w"
     assert route["duration"] < original_duration
+
+
+def test_route_has_takeoff_detects_double_w_space():
+    timeline = [
+        {"dt": 0.0, "key": "w", "down": True},
+        {"dt": 0.08, "key": "w", "down": False},
+        {"dt": 0.16, "key": "w", "down": True},
+        {"dt": 0.5, "key": "space", "down": True},
+        {"dt": 0.6, "key": "space", "down": False},
+    ]
+    assert route_has_takeoff(timeline) is True
+
+
+def test_route_has_takeoff_ignores_pure_walk():
+    timeline = [
+        {"dt": 0.0, "key": "w", "down": True},
+        {"dt": 0.3, "key": "w", "down": False},
+        {"dt": 0.5, "key": "w", "down": True},
+        {"dt": 1.0, "key": "w", "down": False},
+    ]
+    assert route_has_takeoff(timeline) is False
