@@ -186,7 +186,7 @@ def main() -> int:
         wander = 0                 # 连续多少轮「在动但没靠近」
         no_heading = 0             # 连续多少轮读不到朝向
         blocked_count = 0
-        wp_index = [0]             # 航点跟随：已经走到第几个航点（走过的绝不回头）
+        wp_index = [-1]            # 航点跟随：当前航点下标（-1=还没定，取离自己最近的那个）
         round_index = 0
         attempts = 0
         max_attempts = rounds * 5
@@ -206,15 +206,23 @@ def main() -> int:
             return False
 
         def escape(phase: int) -> None:
-            """撞墙后的物理脱困（主人 2026-12-04 指点：贴墙先退再转，别顺墙横挪）。"""
-            if phase == 1:
+            """撞墙后的物理脱困。
+
+            顺序按「失败代价」排：**先跳**（主人 2026-12-06 指点：小台阶跳一下就上去，
+            而跳失败只是落回原地，几乎无代价）→ 再后退+转向（贴墙先退再转）→ 二段跳
+            → 反向绕 → 最后才怀疑朝向读反、掉头 180°。
+            """
+            if phase == 0:
+                print("     先试跳跃（小台阶最常见，失败也只是落回原地）")
+                do_jump(double=False)
+            elif phase == 1:
                 print("     后退一步 → 左转再走")
                 keys.key_down("s"); time.sleep(0.6); keys.key_up("s"); time.sleep(0.2)
                 keys.turn_key(turn_key_for(-50), deg_to_ms(50)); time.sleep(0.2)
                 keys.key_down("w"); time.sleep(1.0); keys.key_up("w")
             elif phase == 2:
-                print("     试跳跃 / 二段跳（低矮障碍）")
-                do_jump(double=(escaped > 4))
+                print("     试二段跳（更高一点的台阶/石头）")
+                do_jump(double=True)
             elif phase == 3:
                 print("     后退一步 → 右转再走")
                 keys.key_down("s"); time.sleep(0.6); keys.key_up("s"); time.sleep(0.2)
@@ -261,6 +269,13 @@ def main() -> int:
                 # 航点跟随：先推进索引（离当前航点足够近就换下一个），再只朝当前航点走。
                 # 不能直接用 next_waypoint(waypoints)：它每次返回「第一个超过阈值的点」，
                 # 走过第一个航点后还会指回去，角色就在前两个航点间来回摆（2026-12-06 实测）。
+                if wp_index[0] < 0:
+                    # 从离自己最近的航点开始：支持「走到一半中断、从当前位置续走」
+                    wp_index[0] = min(
+                        range(len(path_waypoints)),
+                        key=lambda i: math.hypot(here.x - path_waypoints[i][0],
+                                                 here.y - path_waypoints[i][1]),
+                    )
                 while (wp_index[0] < len(path_waypoints) - 1
                        and math.hypot(here.x - path_waypoints[wp_index[0]][0],
                                       here.y - path_waypoints[wp_index[0]][1]) < 150.0):
@@ -348,7 +363,7 @@ def main() -> int:
                 # 真没动 = 撞正前方了
                 mark_wall_ahead(here, waypoint)
                 escaped += 1
-                escape(escaped % 4)
+                escape(escaped % 5)
                 time.sleep(0.3)
                 if blocked_count > 80:
                     print("  标记的墙太多，地形可能过于复杂，先停下")
@@ -365,7 +380,7 @@ def main() -> int:
                     print("     连续三轮没靠近 → 按撞住处理")
                     mark_wall_ahead(here, waypoint)
                     escaped += 1
-                    escape(escaped % 4)
+                    escape(escaped % 5)
                     wander = 0
                     time.sleep(0.3)
                     if blocked_count > 80:
