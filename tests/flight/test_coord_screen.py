@@ -134,3 +134,29 @@ def test_stale_last_allows_fresh_read_in_detect_path():
     reader._last = Coord(24762.0, 12443.0, 1159104.0, ts=1790000000.0)
     fresh = Coord(36000.0, 40000.0, 1159104.0, ts=1790000010.0)  # 10 秒后、飞了很远
     assert reader._accept(fresh, ignore_continuity=True) is not None
+
+
+def test_tolerant_does_not_trim_a_normal_five_digit_y():
+    """12491（5 位）不能被当成「粘连前缀」裁成 2491。"""
+    from jx3auto.features.flight.coords import Coord, parse_coord_tolerant
+    hint = Coord(24828.0, 1249.0, 1159104.0, ts=0.0)  # 被污染的 hint
+    got = parse_coord_tolerant("24828,12491,1159104", hint)
+    assert got is not None and got.y == 12491
+
+
+def test_tolerant_still_trims_a_glued_prefix():
+    """真正粘连时（6 位）仍要能裁出正确值。"""
+    from jx3auto.features.flight.coords import parse_coord_tolerant
+    assert parse_coord_tolerant("24828,712491,1159104", None).y == 12491
+    assert parse_coord_tolerant("824828,12491,1159104", None).x == 24828
+
+
+def test_truncated_value_is_rejected_when_digits_drop_and_far():
+    """12491→1249：位数变少且离得远，必须拒收。"""
+    from jx3auto.features.flight.coords import Coord
+    reader = ScreenCoordReader((0, 0, 40, 20), ocr_fn=lambda _img: "")
+    good = Coord(24828.0, 12491.0, 1159104.0, ts=1790000000.0)
+    reader._last = good
+    reader._last_digits = reader._coord_digits(good)
+    truncated = Coord(24828.0, 1249.0, 1159104.0, ts=1790000000.4)
+    assert reader._accept(truncated) is None

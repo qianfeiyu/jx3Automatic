@@ -399,6 +399,12 @@ class ScreenCoordReader:
                 allowed_xy = 400.0 + 4000.0 * elapsed
                 if abs(coord.x - last.x) > allowed_xy or abs(coord.y - last.y) > allowed_xy:
                     return None
+        # 截断守卫：位数变少 且 数值离得远 → 一定是 OCR 丢了位（12491→1249、25122→7251）。
+        # 纯「位数变少」会误伤「从 5 位 y 区域走到 4 位 y 区域」，所以要求同时离得远。
+        if (self._last is not None and self._last_digits
+                and self._coord_digits(coord) < self._last_digits
+                and (abs(coord.x - last.x) > 5000.0 or abs(coord.y - last.y) > 5000.0)):
+            return None
         # 位数基准只跟着「被接受的坐标」走（见 _checked 的说明）
         self._last_digits = self._coord_digits(coord)
         return coord

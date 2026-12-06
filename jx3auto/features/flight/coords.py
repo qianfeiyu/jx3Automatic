@@ -137,9 +137,15 @@ def parse_coord_tolerant(text: str, hint: "Coord | None" = None) -> Coord | None
         # OCR 有时把「[7]」认成「7」粘在 x 前面（717637 而不是 17637），
         # 所以前两位各试去掉 0~2 个开头数字，再按范围 + 连续性挑最像的。
         best: tuple[float, int, int, int] | None = None
-        for trim_x in (0, 1, 2):
-            for trim_y in (0, 1):
-                raw_x, raw_y, raw_z = parts[0], parts[1], parts[2]
+        raw_x, raw_y, raw_z = parts[0], parts[1], parts[2]
+        # 只在「位数明显偏多」时才尝试裁掉开头（粘连的地图编号/UI 字符）。
+        # 正常 x/y 是 4~5 位；如果无脑裁，会把 12491 这种正确值裁成 2491，
+        # 而当 hint 本身已经被污染（1249）时，被裁的值离 hint 更近、反而得分更高，
+        # 于是「纠错」把正确值纠成了错的（2026-12-06 实测：连读 1249/2491 来回跳）。
+        trim_xs = (0, 1, 2) if len(raw_x) >= 6 else (0,)
+        trim_ys = (0, 1) if len(raw_y) >= 6 else (0,)
+        for trim_x in trim_xs:
+            for trim_y in trim_ys:
                 if len(raw_x) <= trim_x or len(raw_y) <= trim_y:
                     continue
                 try:
