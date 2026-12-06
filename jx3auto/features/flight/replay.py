@@ -225,12 +225,27 @@ def initial_bearing(
                 return x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio
         return track[-1][1], track[-1][2]
 
+    # 采样窗口必须完整落在轨迹里。find_takeoff 靠速度阈值判起飞，遇到「先慢速
+    # 移动、后半程才加速」的路线会把起飞判到很晚（2026-12-06 实测：7.1 秒/12 秒），
+    # 于是 start+1 ~ start+5 越过终点、采到的是降落减速段，方向完全反了
+    # （算出 122.5°，真实该是 67.8°）。
+    # 窗口放不下就退回「起点→终点」直线方位——短/直路线下它足够准。
+    end_t = track[-1][0]
+    straight_bearing = bearing_between((track[0][1], track[0][2]),
+                                       (track[-1][1], track[-1][2]))
     p1 = pos_at(start + 1.0)
     p2 = pos_at(start + 1.0 + settle_seconds)
-    if p1 is not None and p2 is not None:
+    if start + 1.0 + settle_seconds <= end_t and p1 is not None and p2 is not None:
         dx, dy = p2[0] - p1[0], p2[1] - p1[1]
         if math.hypot(dx, dy) >= min_move:
-            return (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
+            got = (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
+            # 与直线方位差超过 45° 说明采样窗口大概率落在降落/减速段（轨迹点稀疏时
+            # find_takeoff 会判晚），这种「稳定方向」不可信，退回直线方位。
+            # 2026-12-06 实测：算出 122.5°，直线 67.8°，差 55°——飞反了方向。
+            delta = abs((got - straight_bearing + 180.0) % 360.0 - 180.0)
+            if delta <= 45.0:
+                return got
+            return straight_bearing
 
     # 兜底：起手就算不出「稳定平飞方向」（短促一跳、落地太快……），
     # 退而用「起点→终点」的直线方位——短距离下它够准，总比不对齐强。
