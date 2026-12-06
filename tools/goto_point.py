@@ -186,6 +186,7 @@ def main() -> int:
         wander = 0                 # 连续多少轮「在动但没靠近」
         no_heading = 0             # 连续多少轮读不到朝向
         blocked_count = 0
+        wp_index = [0]             # 航点跟随：已经走到第几个航点（走过的绝不回头）
         round_index = 0
         attempts = 0
         max_attempts = rounds * 5
@@ -257,7 +258,14 @@ def main() -> int:
                 return 0
 
             if path_waypoints is not None:
-                path = [(here.x, here.y)] + path_waypoints
+                # 航点跟随：先推进索引（离当前航点足够近就换下一个），再只朝当前航点走。
+                # 不能直接用 next_waypoint(waypoints)：它每次返回「第一个超过阈值的点」，
+                # 走过第一个航点后还会指回去，角色就在前两个航点间来回摆（2026-12-06 实测）。
+                while (wp_index[0] < len(path_waypoints) - 1
+                       and math.hypot(here.x - path_waypoints[wp_index[0]][0],
+                                      here.y - path_waypoints[wp_index[0]][1]) < 150.0):
+                    wp_index[0] += 1
+                path = [(here.x, here.y), path_waypoints[wp_index[0]]]
             else:
                 path = path_world(grid, (here.x, here.y), (goal_x, goal_y))
             if path is None:
