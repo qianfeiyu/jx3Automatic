@@ -69,6 +69,8 @@ def main() -> int:
     parser.add_argument("--key", default="f", help="到达后按的交互键")
     parser.add_argument("--no-interact", action="store_true")
     parser.add_argument("--via", default="", help="直走不通时先绕的中间点名（例如墙上缺口）")
+    parser.add_argument("--path", default="",
+                        help="按录好的航点路径走（data/nav/paths/<名字>.json），不走 A* 规划")
     parser.add_argument("--fresh", action="store_true", help="忽略已学到的墙，从空地图开始")
     parser.add_argument("--jump-gap", type=int, default=220,
                         help="二段跳两下空格的间隔（毫秒，默认 220）")
@@ -115,6 +117,22 @@ def main() -> int:
         return (values[len(values) // 2] + arrow_to_compass) % 360.0
 
     tx, ty = float(target["x"]), float(target["y"])
+    # --path：沿录好的航点走（走路路线的转向是鼠标转的，键回放复制不出来）。
+    path_waypoints: list[tuple[float, float]] | None = None
+    if args.path:
+        path_file = ROOT / "data" / "nav" / "paths" / f"{args.path}.json"
+        try:
+            path_data = json.loads(path_file.read_text(encoding="utf-8"))
+            path_waypoints = [(float(p[0]), float(p[1])) for p in path_data["waypoints"]]
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, IndexError, ValueError) as error:
+            print(f"航点路径读不了：{error}")
+            return 1
+        if len(path_waypoints) < 2:
+            print("航点路径点太少")
+            return 1
+        tx, ty = path_waypoints[-1]
+        print(f"按航点路径走「{args.path}」：{len(path_waypoints)} 个航点"
+              f" · 终点 ({tx:.0f},{ty:.0f})")
     from jx3auto.features.death import is_downed
 
     def load_grid() -> GridMap:
@@ -238,7 +256,10 @@ def main() -> int:
                     print(f"已按 {args.key}")
                 return 0
 
-            path = path_world(grid, (here.x, here.y), (goal_x, goal_y))
+            if path_waypoints is not None:
+                path = [(here.x, here.y)] + path_waypoints
+            else:
+                path = path_world(grid, (here.x, here.y), (goal_x, goal_y))
             if path is None:
                 print(f"  已知区域内走不通（已标 {blocked_count} 格墙）")
                 return 3

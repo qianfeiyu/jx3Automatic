@@ -431,3 +431,19 @@ def test_route_has_takeoff_ignores_pure_walk():
         {"dt": 1.0, "key": "w", "down": False},
     ]
     assert route_has_takeoff(timeline) is False
+
+
+def test_route_to_path_drops_coordinate_glitches():
+    """单步跳 77 尺以上视为 OCR 假值，抽路径时要丢掉。"""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "route_to_path", Path(__file__).resolve().parents[2] / "tools" / "route_to_path.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    points = [(10000.0, 10000.0), (10050.0, 10050.0), (24531.0, 19955.0),
+              (10100.0, 10100.0)]
+    kept = mod.drop_glitches(points)
+    assert (24531.0, 19955.0) not in kept
+    assert len(kept) == 3
