@@ -1,0 +1,42 @@
+{
+  "name": "门派日常·读碑（纯阳·砚墨拓临吕祖碑）",
+  "note": "神行点→任务板接勤修不辍→柒柒接子任务→飞碑文点→交互后等约 10 秒读条→飞回柒柒交任务。2026-12-08 全程手工验证过。",
+  "steps": [
+    {
+      "goto": "纯阳日常-任务板",
+      "goto_rounds": 16,
+      "click_text": [
+        { "text": "勤修不辍", "region": "60,140,470,520" },
+        { "text": "接受任务", "region": "60,180,470,620" }
+      ],
+      "wait_s": 2
+    },
+    {
+      "route": "route_board_to_qiqi_1204-002020",
+      "walk_target": "纯阳日常-柒柒"
+    },
+    {
+      "click_text": [
+        { "text": "砚墨拓临", "region": "60,180,600,420" },
+        { "text": "接受任务", "region": "60,180,600,700" }
+      ],
+      "wait_s": 2
+    },
+    {
+      "route": "route_chaobeiwen_1126-235405",
+      "walk_target": "抄碑文-任务点",
+      "wait_s": 13
+    },
+    {
+      "route": "route_beiwen_back_1126-235641",
+      "walk_target": "纯阳日常-柒柒"
+    },
+    {
+      "click_text": [
+        { "text": "砚墨拓临", "region": "60,180,600,520" },
+        { "text": "交任务", "region": "60,180,600,700" }
+      ],
+      "wait_s": 2
+    }
+  ]
+}
