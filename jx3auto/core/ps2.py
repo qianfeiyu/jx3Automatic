@@ -68,6 +68,24 @@ class Ps2Unavailable(RuntimeError):
     """驱动没加载 / 不是管理员 / DLL 缺失。"""
 
 
+def _sleep_precise(seconds: float) -> None:
+    """精确等待：最后 10ms 自旋。
+
+    Windows 上 time.sleep 的粒度约 15ms，而空中纠偏注入的按住时长只有 22~80ms
+    （inject_hold 的结果）——被拉长 50% 以上就会转过头，偏离来回振荡、越纠越大
+    （2026-12-07 实测：同一条 1120 尺航线纠偏后偏差从 19 尺涨到 123 尺）。
+    """
+    if seconds <= 0:
+        return
+    target = time.perf_counter() + seconds
+    while True:
+        left = target - time.perf_counter()
+        if left <= 0:
+            return
+        if left > 0.010:
+            time.sleep(left - 0.005)
+
+
 class Ps2Keyboard:
     """PS/2 硬件键盘注入。"""
 
@@ -127,7 +145,9 @@ class Ps2Keyboard:
             self._lib.Out32(0x64, 0xD2)
             self._wait_input_clear()
         self._lib.Out32(0x60, byte & 0xFF)
-        time.sleep(0.002)
+        # 端口处理字节的间隔：本意是 2ms，但 time.sleep 实际会拖到 ~15ms，
+        # 给每一次按键都平白加了 15ms——纠偏那种 22ms 的短按会被放大 68%。
+        _sleep_precise(0.002)
 
     # --- 按键 -------------------------------------------------------------
     def key_down(self, key: str) -> None:
@@ -147,7 +167,7 @@ class Ps2Keyboard:
         for code in mods:
             self._send_byte(code)
         self._send_byte(self._code(key))
-        time.sleep(max(1, hold_ms) / 1000.0)
+        _sleep_precise(max(1, hold_ms) / 1000.0)
         self._send_byte(self._code(key) | 0x80)
         for code in reversed(mods):
             self._send_byte(code | 0x80)
@@ -155,13 +175,13 @@ class Ps2Keyboard:
     def hold(self, key: str, ms: int) -> None:
         """按住一个键 ms 毫秒后松开。"""
         self._send_byte(self._code(key))
-        time.sleep(max(1, ms) / 1000.0)
+        _sleep_precise(max(1, ms) / 1000.0)
         self._send_byte(self._code(key) | 0x80)
 
     def double_tap(self, key: str, gap_ms: int = 90, hold_ms: int = 40) -> None:
         """双击（大轻功的「双击 W」）。"""
         self.press(key, hold_ms=hold_ms)
-        time.sleep(gap_ms / 1000.0)
+        _sleep_precise(gap_ms / 1000.0)
         self.press(key, hold_ms=hold_ms)
 
     def text(self, value: str, gap_ms: int = 30) -> None:
@@ -247,7 +267,7 @@ class Ps2Mouse:
         self._lib.Out32(0x64, 0xD4)
         self._wait_input_clear()
         self._lib.Out32(0x60, int(byte) & 0xFF)
-        time.sleep(0.002)
+        _sleep_precise(0.002)
 
     def move(self, dx: int = 0, dy: int = 0, buttons: int = 0) -> None:
         """发一个鼠标包：dx/dy ∈ -255..255；buttons 位 0/1/2 = 左/右/中键。"""
