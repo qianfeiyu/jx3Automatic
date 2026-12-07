@@ -32,6 +32,22 @@ def log(message: str) -> None:
 
 
 
+def _wait_until(target: float) -> None:
+    """等到 perf_counter 的 target 时刻，精度约 1ms。
+
+    Windows 上 time.sleep 的粒度约 15ms，而大轻功起手的「双击 W」是
+    95ms 按住 + 100ms 间隔这种紧凑时序——抖动一大，游戏就把两下当成两次
+    独立按键、不进大轻功（2026-12-07 实测：录制时能飞，回放时被吞）。
+    做法：最后 15ms 不用 sleep、改自旋等待，把精度拉回来。
+    """
+    while True:
+        left = target - time.perf_counter()
+        if left <= 0:
+            return
+        if left > 0.015:
+            time.sleep(left - 0.010)
+
+
 def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=False):
     """原子回放一段按键时间线 [seg_from, seg_to)。
 
@@ -40,7 +56,7 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
 
     返回补松的键数。
     """
-    base = time.time()
+    base = time.perf_counter()
     pressed: set[str] = set()
     cancel_path = ROOT / "debug" / "key_cancel"
     inject_path = ROOT / "debug" / "key_inject.jsonl"
@@ -84,9 +100,7 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
             continue
         if seg_to is not None and dt >= seg_to:
             break
-        delay = (base + dt - seg_from) - time.time()
-        if delay > 0:
-            time.sleep(min(delay, 5.0))
+        _wait_until(base + dt - seg_from)
         key = str(event.get("key", ""))
         if not key:
             continue
