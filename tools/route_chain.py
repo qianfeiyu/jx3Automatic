@@ -51,7 +51,8 @@ def load_chain(name: str) -> dict:
         clicks = step.get("click_text") or []
         goto_target = str(step.get("goto", "")).strip()
         templates = step.get("click_template") or []
-        if not (route or clicks or goto_target or templates):
+        snow = step.get("clear_snow")
+        if not (route or clicks or goto_target or templates or snow):
             raise ValueError(
                 f"第 {index} 步没有任何动作（route / goto / click_text / click_template 都为空）"
             )
@@ -81,6 +82,8 @@ def describe(chain: dict) -> str:
         tpls = step.get("click_template") or []
         tpl_names = [t.get("template", "") if isinstance(t, dict) else str(t) for t in tpls]
         tpl_txt = f" 图标[{'/'.join(tpl_names)}]" if tpl_names else ""
+        if step.get("clear_snow"):
+            tpl_txt += " 巡航扫雪"
         lines.append(f"  {index}. {route} → {walk}{click_txt}{tpl_txt}{tail}")
     return "\n".join(lines)
 
@@ -175,6 +178,8 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     route = str(step.get("route", "") or "")
     goto_target = str(step.get("goto", "") or "")
     goto_rounds = int(step.get("goto_rounds", 0) or 0)
+    goto_path = str(step.get("goto_path", "") or "")
+    snow = step.get("clear_snow")
     walk_target = str(step.get("walk_target", "") or "")
     walk_via = str(step.get("via", "") or "")
     wait_s = float(step.get("wait_s", 0) or 0)
@@ -202,11 +207,30 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
                "--target", goto_target]
         if goto_rounds > 0:
             cmd += ["--rounds", str(goto_rounds)]
+        if goto_path:
+            cmd += ["--path", goto_path]
         print(f"  → 走向「{goto_target}」")
         if not dry_run:
             result = subprocess.run(cmd, cwd=str(ROOT))
             if result.returncode != 0:
                 print(f"  ✗ 走不到「{goto_target}」（退出码 {result.returncode}），链在这里停下")
+                return result.returncode
+        time.sleep(0.8)
+
+    if snow:
+        cmd = [sys.executable, str(ROOT / "tools" / "clear_snow_patrol.py")]
+        if isinstance(snow, dict):
+            if snow.get("points"):
+                cmd += ["--points", str(snow["points"])]
+            if snow.get("need"):
+                cmd += ["--need", str(snow["need"])]
+            if snow.get("dwell"):
+                cmd += ["--dwell", str(snow["dwell"])]
+        print("  → 巡航扫雪")
+        if not dry_run:
+            result = subprocess.run(cmd, cwd=str(ROOT))
+            if result.returncode != 0:
+                print(f"  ✗ 扫雪没扫完（退出码 {result.returncode}），链在这里停下")
                 return result.returncode
         time.sleep(0.8)
 
