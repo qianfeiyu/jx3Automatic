@@ -1,0 +1,40 @@
+{
+  "name": "门派日常·喂太华龟（纯阳）",
+  "note": "神行点→任务板接勤修不辍→柒柒→飞乌龟点喂太华龟→飞回柒柒交任务。2026-12-07 全流程手工验证过一次。",
+  "steps": [
+    {
+      "goto": "纯阳日常-任务板",
+      "goto_rounds": 16,
+      "click_text": [
+        { "text": "勤修不辍", "region": "60,140,470,520" },
+        { "text": "接受任务", "region": "60,180,470,620" }
+      ],
+      "wait_s": 2
+    },
+    {
+      "route": "route_board_to_qiqi_1204-002020",
+      "walk_target": "纯阳日常-柒柒"
+    },
+    {
+      "route": "route_qiqi_to_wugui_1126-234338",
+      "walk_target": "喂乌龟-任务点"
+    },
+    {
+      "click_template": [
+        { "template": "quest/feed_item", "region": "2150,860,400,180", "tries": 3 }
+      ],
+      "wait_s": 2
+    },
+    {
+      "route": "route_back_qiqi_v2_1125-004445",
+      "walk_target": "纯阳日常-柒柒"
+    },
+    {
+      "click_text": [
+        { "text": "沁芳诱灵", "region": "60,180,600,520" },
+        { "text": "交任务", "region": "60,180,600,700" }
+      ],
+      "wait_s": 2
+    }
+  ]
+}

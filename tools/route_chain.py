@@ -49,8 +49,12 @@ def load_chain(name: str) -> dict:
     for index, step in enumerate(steps, 1):
         route = str(step.get("route", "")).strip()
         clicks = step.get("click_text") or []
-        if not route and not clicks:
-            raise ValueError(f"第 {index} 步既没有 route 也没有 click_text")
+        goto_target = str(step.get("goto", "")).strip()
+        templates = step.get("click_template") or []
+        if not (route or clicks or goto_target or templates):
+            raise ValueError(
+                f"第 {index} 步没有任何动作（route / goto / click_text / click_template 都为空）"
+            )
         if route and not (ROUTES / route).is_dir():
             raise ValueError(f"第 {index} 步的路线不存在：data/flights/{route}")
     return data
@@ -65,7 +69,7 @@ def list_chains() -> list[str]:
 def describe(chain: dict) -> str:
     lines = [f"链：{chain.get('name', '未命名')}（{len(chain['steps'])} 步）"]
     for index, step in enumerate(chain["steps"], 1):
-        route = step.get("route") or "（不飞行）"
+        route = step.get("route") or ("goto " + str(step.get("goto")) if step.get("goto") else "（不飞行）")
         clicks = step.get("click_text") or []
         walk = step.get("walk_target") or "（不走动）"
         wait = float(step.get("wait_s", 0) or 0)
@@ -74,7 +78,10 @@ def describe(chain: dict) -> str:
         tail = f" 等 {wait:.0f}s{via_txt}" if wait > 0 else via_txt
         names = [c.get("text", "") if isinstance(c, dict) else str(c) for c in clicks]
         click_txt = f" 点[{'/'.join(names)}]" if names else ""
-        lines.append(f"  {index}. {route} → {walk}{click_txt}{tail}")
+        tpls = step.get("click_template") or []
+        tpl_names = [t.get("template", "") if isinstance(t, dict) else str(t) for t in tpls]
+        tpl_txt = f" 图标[{'/'.join(tpl_names)}]" if tpl_names else ""
+        lines.append(f"  {index}. {route} → {walk}{click_txt}{tpl_txt}{tail}")
     return "\n".join(lines)
 
 
@@ -117,6 +124,8 @@ def click_texts(texts: list, dry_run: bool = False) -> int:
         if dry_run:
             cmd.append("--dry-run")
         print(f"  → 点击「{text}」")
+        if dry_run:
+            continue
         result = subprocess.run(cmd, cwd=str(ROOT))
         if result.returncode != 0:
             print(f"  ✗ 点不到「{text}」（退出码 {result.returncode}）")
@@ -125,9 +134,47 @@ def click_texts(texts: list, dry_run: bool = False) -> int:
     return 0
 
 
+def click_templates(items: list, dry_run: bool = False) -> int:
+    """依次做模板匹配点击（例如追踪栏里的任务物品图标），支持重试。
+
+    喂龟实测：第一次点经常落空（追踪栏刚刷新/图标还没就绪），第二次才成功。
+    所以默认重试 3 次、每次间隔 1.5 秒——点不到不该让整条链失败。
+    """
+    for item in items:
+        if isinstance(item, dict):
+            template = str(item.get("template", ""))
+            region = str(item.get("region", "") or "")
+            tries = max(1, int(item.get("tries", 3) or 3))
+        else:
+            template, region, tries = str(item), "", 3
+        code = 1
+        for attempt in range(1, tries + 1):
+            cmd = [sys.executable, str(ROOT / "tools" / "click_template.py"),
+                   "--template", template]
+            if region:
+                cmd += ["--region", region]
+            if dry_run:
+                cmd.append("--dry-run")
+            print(f"  → 模板点击「{template}」（第 {attempt}/{tries} 次）")
+            if dry_run:
+                code = 0
+                break
+            result = subprocess.run(cmd, cwd=str(ROOT))
+            code = result.returncode
+            if code == 0:
+                break
+            time.sleep(1.5)
+        if code != 0:
+            print(f"  ✗ 点了 {tries} 次都没匹配到「{template}」")
+            return code
+    return 0
+
+
 def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     """跑一步，返回退出码。"""
     route = str(step.get("route", "") or "")
+    goto_target = str(step.get("goto", "") or "")
+    goto_rounds = int(step.get("goto_rounds", 0) or 0)
     walk_target = str(step.get("walk_target", "") or "")
     walk_via = str(step.get("via", "") or "")
     wait_s = float(step.get("wait_s", 0) or 0)
@@ -150,9 +197,28 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     if not dry_run and step.get("clear_ui", True):
         clear_ui()
 
+    if goto_target:
+        cmd = [sys.executable, str(ROOT / "tools" / "goto_point.py"),
+               "--target", goto_target]
+        if goto_rounds > 0:
+            cmd += ["--rounds", str(goto_rounds)]
+        print(f"  → 走向「{goto_target}」")
+        if not dry_run:
+            result = subprocess.run(cmd, cwd=str(ROOT))
+            if result.returncode != 0:
+                print(f"  ✗ 走不到「{goto_target}」（退出码 {result.returncode}），链在这里停下")
+                return result.returncode
+        time.sleep(0.8)
+
     clicks = step.get("click_text") or []
     if clicks:
         code = click_texts(clicks, dry_run=dry_run)
+        if code != 0:
+            return code
+
+    templates = step.get("click_template") or []
+    if templates:
+        code = click_templates(templates, dry_run=dry_run)
         if code != 0:
             return code
 
