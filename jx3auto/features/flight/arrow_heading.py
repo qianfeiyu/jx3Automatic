@@ -40,20 +40,26 @@ def _largest_blob(image) -> np.ndarray | None:
     mask = cv2.inRange(
         hsv, np.array([HUE_RANGE[0], SAT_MIN, VAL_MIN]), np.array([HUE_RANGE[1], 255, 255])
     )
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    count, labels, stats, _cents = cv2.connectedComponentsWithStats(mask, 8)
+    # 关键：原版掩码优先，闭运算版只当兜底。
+    # 闭运算会把箭头和旁边的小地图线条粘成一块（面积冲到 150 以上被丢掉），
+    # 于是「明明看得见箭头、读出来是 None」——2026-12-07 实机在太极广场卡死 5 轮。
+    # 但某些帧箭头内部有空洞、确实需要闭运算填，所以两种都试。
     best = None
-    for index in range(1, count):
-        x, y, w, h, area = (int(v) for v in stats[index])
-        if not (AREA_RANGE[0] <= area <= AREA_RANGE[1]):
-            continue
-        if not (8 <= w <= 60 and 8 <= h <= 60):
-            continue
-        if best is None or area > best[0]:
-            best = (area, index, x, y, w, h)
+    for cand_mask in (mask, cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))):
+        count, labels, stats, _cents = cv2.connectedComponentsWithStats(cand_mask, 8)
+        for index in range(1, count):
+            x, y, w, h, area = (int(v) for v in stats[index])
+            if not (AREA_RANGE[0] <= area <= AREA_RANGE[1]):
+                continue
+            if not (8 <= w <= 60 and 8 <= h <= 60):
+                continue
+            if best is None or area > best[0]:
+                best = (area, labels, index, x, y, w, h)
+        if best is not None:
+            break  # 原版掩码就能找到，不必再看闭运算版
     if best is None:
         return None
-    _area, index, x, y, w, h = best
+    _area, labels, index, x, y, w, h = best
     return (labels[y : y + h, x : x + w] == index).astype(np.uint8)
 
 
