@@ -58,6 +58,28 @@ def simplify(track: list[tuple[float, float, float]], min_step: float) -> list[t
     return out
 
 
+def interpolate(points: list[tuple[float, float]], step: float) -> list[tuple[float, float]]:
+    """把相邻太远的点之间补上中间点。
+
+    录制轨迹有时很稀疏（实测雪区回程 113 尺只抽到 11 个点、间距 10 尺），
+    跟随者走到下一航点时要转很大角度、每轮都在对齐，反而比密航点慢得多。
+    补到和正常步长同量级（<= step*1.5）后，跟随路径就顺了。
+    """
+    if len(points) < 2:
+        return points
+    out = [points[0]]
+    for x, y in points[1:]:
+        px, py = out[-1]
+        d = math.hypot(x - px, y - py)
+        if d > step * 1.5:
+            n = int(d // step)
+            for i in range(1, n + 1):
+                r = i / (n + 1)
+                out.append((px + (x - px) * r, py + (y - py) * r))
+        out.append((x, y))
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--route", required=True, help="路线目录（含 coords.jsonl）")

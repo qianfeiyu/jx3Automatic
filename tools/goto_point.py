@@ -247,11 +247,7 @@ def main() -> int:
                 keys.key_up("w")
                 print("角色倒地（重伤），先原地疗伤再来")
                 return 4
-            # 连续走：上一轮结尾按住的 W 不松，**边走边读坐标**；
-            # 读完立刻松手再规划。原来每轮先停、再读、再走，光是读坐标的
-            # 0.3~0.5 秒就被浪费成「停一下」（实测有效速度只有真实步速的 40%）。
             here = coords()
-            keys.key_up("w")
             if here is None:
                 print(f"  读不到坐标，重试（第 {attempts} 次采样）")
                 time.sleep(0.1)
@@ -281,10 +277,26 @@ def main() -> int:
                         key=lambda i: math.hypot(here.x - path_waypoints[i][0],
                                                  here.y - path_waypoints[i][1]),
                     )
-                while (wp_index[0] < len(path_waypoints) - 1
-                       and math.hypot(here.x - path_waypoints[wp_index[0]][0],
-                                      here.y - path_waypoints[wp_index[0]][1]) < 150.0):
-                    wp_index[0] += 1
+                # 推进索引：离得够近 **或者已经越过** 都算过。
+                # 只判「近」不够：步长放大后一步能冲过航点 5~8 尺，距离永远
+                # 落不回 150 单位内，索引不前进→下一个航点在身后→掉头→再冲过头，
+                # 角色就在原地来回摆（2026-12-13 实测 40 轮只走 17 尺）。
+                while wp_index[0] < len(path_waypoints) - 1:
+                    cur = path_waypoints[wp_index[0]]
+                    if math.hypot(here.x - cur[0], here.y - cur[1]) < 150.0:
+                        wp_index[0] += 1
+                        continue
+                    prev = (path_waypoints[wp_index[0] - 1]
+                            if wp_index[0] > 0 else (here.x, here.y))
+                    ax, ay = cur[0] - prev[0], cur[1] - prev[1]
+                    norm = math.hypot(ax, ay)
+                    if norm > 1.0:
+                        # 沿「上一航点→当前航点」方向的投影为正 = 已经越过
+                        proj = ((here.x - cur[0]) * ax + (here.y - cur[1]) * ay) / norm
+                        if proj > 120.0:
+                            wp_index[0] += 1
+                            continue
+                    break
                 path = [(here.x, here.y), path_waypoints[wp_index[0]]]
             else:
                 path = path_world(grid, (here.x, here.y), (goal_x, goal_y))
@@ -353,10 +365,7 @@ def main() -> int:
             walk = min(MAX_WALK, max(0.15, step_len / UNITS_PER_SECOND))
             keys.key_down("w")
             time.sleep(walk)
-            # 方向没问题就把 W 留到下一轮（下一轮读完坐标才松），实现连续走；
-            # 偏差大/接近目标则立刻松手，避免带着误差冲过头。
-            if abs(diff) > TURN_THRESHOLD or dh <= CLOSE_UNITS:
-                keys.key_up("w")
+            keys.key_up("w")
             time.sleep(0.25)
 
             after = coords()
