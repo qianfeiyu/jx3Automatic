@@ -111,19 +111,52 @@ def main() -> int:
         print(f"坐标点太少（{len(rows)}），抽不出路径")
         return 1
 
+    # 从 keys.jsonl 里找「空格按下」的时刻，映射到最近的航点 —— 那就是要跳的台阶。
+    # 主人录制时该跳的地方会按空格，等于天然标注了跳跃点（实测雪区回程两个空格，
+    # 一个正好落在卡住的小台阶上）。
+    jump_positions: list[tuple[float, float]] = []
+    keys_file = route / "keys.jsonl"
+    if keys_file.exists():
+        keys = []
+        for line in keys_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                k = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if str(k.get("key")) == "space" and k.get("down"):
+                keys.append(float(k.get("t", 0.0)))
+        for t in keys:
+            if not rows:
+                break
+            near = min(rows, key=lambda r: abs(r[0] - t))
+            jump_positions.append((near[1], near[2]))
+
     cleaned = drop_glitches([(float(r[1]), float(r[2])) for r in rows])
     waypoints = simplify([(0.0, x, y) for x, y in cleaned], args.step)
     out_dir = ROOT / "data" / "nav" / "paths"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{args.name}.json"
+    jumps: list[int] = []
+    for jx, jy in jump_positions:
+        idx = min(range(len(waypoints)),
+                  key=lambda i: math.hypot(waypoints[i][0] - jx, waypoints[i][1] - jy))
+        d = math.hypot(waypoints[idx][0] - jx, waypoints[idx][1] - jy)
+        if d <= 400.0 and idx not in jumps:      # 只在离航点够近时才算（≈6 尺）
+            jumps.append(idx)
+
     payload = {
         "name": args.name,
         "source": str(route.relative_to(ROOT)) if route.is_relative_to(ROOT) else str(route),
         "start": [round(waypoints[0][0], 1), round(waypoints[0][1], 1)],
         "end": [round(waypoints[-1][0], 1), round(waypoints[-1][1], 1)],
         "waypoints": [[round(x, 1), round(y, 1)] for x, y in waypoints],
+        "jumps": jumps,
     }
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+
 
     total = sum(
         math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(waypoints, waypoints[1:])

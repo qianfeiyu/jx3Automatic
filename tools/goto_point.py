@@ -119,11 +119,13 @@ def main() -> int:
     tx, ty = float(target["x"]), float(target["y"])
     # --path：沿录好的航点走（走路路线的转向是鼠标转的，键回放复制不出来）。
     path_waypoints: list[tuple[float, float]] | None = None
+    path_jumps: set[int] = set()
     if args.path:
         path_file = ROOT / "data" / "nav" / "paths" / f"{args.path}.json"
         try:
             path_data = json.loads(path_file.read_text(encoding="utf-8"))
             path_waypoints = [(float(p[0]), float(p[1])) for p in path_data["waypoints"]]
+            path_jumps = {int(i) for i in (path_data.get("jumps") or [])}
         except (OSError, json.JSONDecodeError, KeyError, TypeError, IndexError, ValueError) as error:
             print(f"航点路径读不了：{error}")
             return 1
@@ -187,6 +189,7 @@ def main() -> int:
         no_heading = 0             # 连续多少轮读不到朝向
         blocked_count = 0
         wp_index = [-1]            # 航点跟随：当前航点下标（-1=还没定，取离自己最近的那个）
+        jumped_wps: set[int] = set()   # 已经跳过哪些跳跃点（避免反复跳）
         round_index = 0
         attempts = 0
         max_attempts = rounds * 5
@@ -297,6 +300,15 @@ def main() -> int:
                             wp_index[0] += 1
                             continue
                     break
+                # 跳跃点（录制时按过空格的地方）：走到跟前主动跳一下。
+                # 雪区那段有个小台阶，只走不跳会一直撞住（2026-12-13 实测）。
+                _wp = path_waypoints[wp_index[0]]
+                if (wp_index[0] in path_jumps and wp_index[0] not in jumped_wps
+                        and math.hypot(here.x - _wp[0], here.y - _wp[1]) < 320.0):
+                    print("     跳跃点 → 跳一下（台阶）")
+                    do_jump(double=False)
+                    jumped_wps.add(wp_index[0])
+                    time.sleep(0.3)
                 path = [(here.x, here.y), path_waypoints[wp_index[0]]]
             else:
                 path = path_world(grid, (here.x, here.y), (goal_x, goal_y))
