@@ -35,7 +35,7 @@ UNITS_PER_SECOND = 313.0   # 步行速度（实测 302~324）
 UNITS_PER_CHI = 65.0       # 1 尺 ≈ 65 坐标单位（两点交叉验证：409/6.3=64.9、1364/21=65.0）
 STOP_UNITS = 190.0         # 约 3 尺，进交互范围（实测 2.2~2.7 尺按 F 有效，3.5 尺无效）
 TURN_THRESHOLD = 15.0      # 偏差超过这个角度就先转
-MAX_WALK = 1.2             # 单次最多走这么久，避免冲过头
+MAX_WALK = 2.6             # 单次最多走这么久（远处大步提速；近处会自动收小，见 step_len）
 CLIFF_DROP = 5000.0        # 一步之内掉这么多单位（≈77 尺）就当悬崖，标记禁行
 CLOSE_UNITS = 600.0        # 6 尺以内：不进 align 的微调循环
 ACCEPT_UNITS = 200.0       # 回合用尽时，3 尺以内才算到位（实测 3.5 尺按 F 无效）
@@ -244,9 +244,14 @@ def main() -> int:
         while round_index < rounds and attempts < max_attempts:
             attempts += 1
             if is_downed(grab()):
+                keys.key_up("w")
                 print("角色倒地（重伤），先原地疗伤再来")
                 return 4
+            # 连续走：上一轮结尾按住的 W 不松，**边走边读坐标**；
+            # 读完立刻松手再规划。原来每轮先停、再读、再走，光是读坐标的
+            # 0.3~0.5 秒就被浪费成「停一下」（实测有效速度只有真实步速的 40%）。
             here = coords()
+            keys.key_up("w")
             if here is None:
                 print(f"  读不到坐标，重试（第 {attempts} 次采样）")
                 time.sleep(0.1)
@@ -301,7 +306,14 @@ def main() -> int:
                 if relaxed:
                     print("     （目标格被墙占，已到旁边最近处，但还没看到【F】提示，继续靠）")
 
-            waypoint = next_waypoint(path, (here.x, here.y), grid.cell_units * 0.5)
+            # 自适应步长：远的时候一步跨远点（少停几次），近的时候收小（保精度）。
+            # 原先是固定半格(2.5 尺)，每轮「走 0.5 秒→停下读坐标→再走」，
+            # 光读坐标的停顿就吃掉一半时间（实测有效速度只有真实步速的 40%）。
+            if path_waypoints is not None:
+                step_units = 520.0 if dh > 1300.0 else (330.0 if dh > 400.0 else 170.0)
+            else:
+                step_units = grid.cell_units * (1.6 if dh > 1300.0 else (1.0 if dh > 400.0 else 0.5))
+            waypoint = next_waypoint(path, (here.x, here.y), step_units)
             if waypoint is None:
                 print("  规划结果为空")
                 return 3
@@ -341,7 +353,10 @@ def main() -> int:
             walk = min(MAX_WALK, max(0.15, step_len / UNITS_PER_SECOND))
             keys.key_down("w")
             time.sleep(walk)
-            keys.key_up("w")
+            # 方向没问题就把 W 留到下一轮（下一轮读完坐标才松），实现连续走；
+            # 偏差大/接近目标则立刻松手，避免带着误差冲过头。
+            if abs(diff) > TURN_THRESHOLD or dh <= CLOSE_UNITS:
+                keys.key_up("w")
             time.sleep(0.25)
 
             after = coords()
