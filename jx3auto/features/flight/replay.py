@@ -556,8 +556,8 @@ def trim_tail(route: dict, seconds: float) -> dict:
 
 
 # 空中纠偏的按键时长：宁少不多
-INJECT_RATE = 300.0      # 保守假设的转向速率（实测 200~450 度/秒）
-INJECT_GAIN = 0.5        # 只纠正一半误差，剩下的下一拍再说（避免一次转飞）
+INJECT_RATE = 250.0      # 转向速率假设（实测 174~238 度/秒的样本居多）
+INJECT_GAIN = 0.7        # 补七成误差（冷却 0.6s + 轮询，剩下下一拍补）
 INJECT_MIN_MS = 22
 INJECT_MAX_MS = 80       # 单次最多 80ms（≈24°，再大就猛了）
 
