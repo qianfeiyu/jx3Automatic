@@ -157,7 +157,7 @@ def main() -> int:
                              "所以宁可飞偏也不要中途放手（2026-12-02 连摔两次后定的）")
     parser.add_argument("--trace-heading", action="store_true",
                         help="回放时打印每一拍的朝向采样（排查朝向读数跳变）")
-    parser.add_argument("--correct-at", type=float, default=800.0,
+    parser.add_argument("--correct-at", type=float, default=0.0,
                         help="横向偏离超过这么多（坐标单位，1600≈25尺）才注入纠偏")
     parser.add_argument("--ahead", type=float, default=3.0,
                         help="纠偏时朝「当前进度 + 这么多秒」的航线点飞")
@@ -404,7 +404,9 @@ def main() -> int:
             if elapsed - last_log >= 4.0:
                 last_log = elapsed
                 print(f"  +{elapsed:4.0f}s 横向偏离 {gap_now / UNITS_PER_CHI:5.1f} 尺")
-            # 运行中纠偏：不打断时间线，只往注入文件写一次转向键
+            # 运行中纠偏（航向保持模式）：不再等「偏离 > 阈值」才动，只要朝向差
+            # 超过 correct_tol(6°) 就补一次——大轻功每次纵跃会把方向带偏 ±20°，
+            # 等偏离到 12 尺才纠已经晚了两三跳（2026-12-14 trace 实测）。
             if args.trace_heading:
                 now_trace = heading()
                 print(f"      [trace] +{elapsed:4.1f}s 偏离 {gap_now / UNITS_PER_CHI:4.1f} 尺 "
