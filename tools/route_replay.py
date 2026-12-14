@@ -51,7 +51,7 @@ from jx3auto.features.flight.replay import (  # noqa: E402
 )
 
 UNITS_PER_CHI = 65.0
-MONITOR_EVERY_S = 0.10
+MONITOR_EVERY_S = 0.25
 RELEASE_GRACE_S = 1.5
 
 
@@ -149,13 +149,13 @@ def main() -> int:
                         help="关闭段间纠偏")
     parser.add_argument("--correct-tol", type=float, default=6.0,
                         help="朝向偏差超过多少度才纠（默认 6°）")
-    parser.add_argument("--inject-cooldown", type=float, default=0.6,
+    parser.add_argument("--inject-cooldown", type=float, default=1.2,
                         help="两次空中纠偏之间至少隔多久（秒），避免同向按键叠加")
     parser.add_argument("--land-above", type=float, default=0.0,
                         help="横向偏离超过这么多（坐标单位）就提前收手；**默认 0=关闭**。"
                              "实测：空中松手会直接坠落摔死，继续飞最多把落点飞偏，"
                              "所以宁可飞偏也不要中途放手（2026-12-02 连摔两次后定的）")
-    parser.add_argument("--correct-at", type=float, default=400.0,
+    parser.add_argument("--correct-at", type=float, default=800.0,
                         help="横向偏离超过这么多（坐标单位，1600≈25尺）才注入纠偏")
     parser.add_argument("--ahead", type=float, default=3.0,
                         help="纠偏时朝「当前进度 + 这么多秒」的航线点飞")
