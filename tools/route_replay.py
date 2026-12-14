@@ -155,6 +155,8 @@ def main() -> int:
                         help="横向偏离超过这么多（坐标单位）就提前收手；**默认 0=关闭**。"
                              "实测：空中松手会直接坠落摔死，继续飞最多把落点飞偏，"
                              "所以宁可飞偏也不要中途放手（2026-12-02 连摔两次后定的）")
+    parser.add_argument("--trace-heading", action="store_true",
+                        help="回放时打印每一拍的朝向采样（排查朝向读数跳变）")
     parser.add_argument("--correct-at", type=float, default=800.0,
                         help="横向偏离超过这么多（坐标单位，1600≈25尺）才注入纠偏")
     parser.add_argument("--ahead", type=float, default=3.0,
@@ -256,7 +258,10 @@ def main() -> int:
     offset = float(compass["arrow_offset"])
     reader = MinimapHeading()
 
+    last_heading_samples: list[float] = []
+
     def heading() -> float | None:
+        nonlocal last_heading_samples
         values = []
         for _ in range(3):
             got = reader.angle(grab(), max_jump=180.0)
@@ -399,6 +404,10 @@ def main() -> int:
                 last_log = elapsed
                 print(f"  +{elapsed:4.0f}s 横向偏离 {gap_now / UNITS_PER_CHI:5.1f} 尺")
             # 运行中纠偏：不打断时间线，只往注入文件写一次转向键
+            if args.trace_heading:
+                now_trace = heading()
+                print(f"      [trace] +{elapsed:4.1f}s 偏离 {gap_now / UNITS_PER_CHI:4.1f} 尺 "
+                      f"朝向 {None if now_trace is None else round(now_trace,1)} 采样 {last_heading_samples}")
             if (args.correct and "w" in held_at(timeline, elapsed)
                     and gap_now > args.correct_at):
                 now_heading = heading()
