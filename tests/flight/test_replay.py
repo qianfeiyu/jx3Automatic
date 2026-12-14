@@ -10,6 +10,7 @@ from jx3auto.features.flight.replay import (
     aim_point,
     bearing_between,
     correction_angle,
+    nearest_track_time,
     arrival_time,
     distance_to_path,
     inject_hold,
@@ -447,3 +448,21 @@ def test_route_to_path_drops_coordinate_glitches():
     kept = mod.drop_glitches(points)
     assert (24531.0, 19955.0) not in kept
     assert len(kept) == 3
+
+
+def test_nearest_track_time_projects_position_onto_the_track():
+    track = [(0.0, 0.0, 0.0), (10.0, 1000.0, 0.0)]
+    assert abs(nearest_track_time(track, 500.0, 0.0) - 5.0) < 0.01
+    # 偏出航线也投影到最近点
+    assert abs(nearest_track_time(track, 500.0, 300.0) - 5.0) < 0.01
+    # 超出两端夹在端点上
+    assert nearest_track_time(track, -100.0, 0.0) == 0.0
+    assert nearest_track_time(track, 2000.0, 0.0) == 10.0
+
+
+def test_correction_angle_uses_position_progress_not_wall_time():
+    """角色在 x=500（进度 5 秒）但 elapsed 传 0：应按位置往前看 3 秒（x=800），
+    而不是按墙上时间看 x=300（那会得到「需要掉头」的 180°）。"""
+    track = [(0.0, 0.0, 0.0), (10.0, 1000.0, 0.0)]
+    angle = correction_angle((500.0, 0.0), 90.0, track, 0.0)
+    assert angle is not None and abs(angle) < 2.0

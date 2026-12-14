@@ -155,7 +155,7 @@ def main() -> int:
                         help="横向偏离超过这么多（坐标单位）就提前收手；**默认 0=关闭**。"
                              "实测：空中松手会直接坠落摔死，继续飞最多把落点飞偏，"
                              "所以宁可飞偏也不要中途放手（2026-12-02 连摔两次后定的）")
-    parser.add_argument("--correct-at", type=float, default=1600.0,
+    parser.add_argument("--correct-at", type=float, default=800.0,
                         help="横向偏离超过这么多（坐标单位，1600≈25尺）才注入纠偏")
     parser.add_argument("--ahead", type=float, default=3.0,
                         help="纠偏时朝「当前进度 + 这么多秒」的航线点飞")

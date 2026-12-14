@@ -269,6 +269,15 @@ def main() -> int:
                     print(f"已按 {args.key}")
                 return 0
 
+            # 落地后先看距离：已经能看到【F】提示就直接交互，不必先转朝向。
+            # 主人 2026-12-14 观察：回放落地后角色就在目标旁边，却还要先做一轮
+            # 「读朝向→转向」才交互，白白多花 1~2 秒；交互只看有没有【F】提示。
+            if interact and not args.no_interact and dh <= 520.0 and f_prompt():
+                print("已进入交互范围（看到【F】提示），直接交互")
+                keys.press(args.key, hold_ms=60)
+                print(f"已按 {args.key}")
+                return 0
+
             if path_waypoints is not None:
                 # 航点跟随：先推进索引（离当前航点足够近就换下一个），再只朝当前航点走。
                 # 不能直接用 next_waypoint(waypoints)：它每次返回「第一个超过阈值的点」，

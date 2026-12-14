@@ -480,6 +480,38 @@ def sanitize_timeline(timeline: list[dict]) -> tuple[list[dict], int]:
     return clean, dropped
 
 
+def nearest_track_time(
+    track: list[tuple[float, float, float]], x: float, y: float
+) -> float | None:
+    """把当前位置投影到航线上，返回最近点对应的时间（即实际飞行进度）。
+
+    为什么不用墙上时间（elapsed）当进度：回放的速度总会和录制差一点，飞行快慢、
+    转弯时机都会让「按时间算的进度」和「实际位置」错开；纠偏要瞄的是「我前方
+    3 秒的航线」，不是「录制里第 N 秒的位置」。
+    """
+    if not track:
+        return None
+    if len(track) == 1:
+        return track[0][0]
+    best_d = float("inf")
+    best_t: float | None = None
+    for index in range(1, len(track)):
+        t0, x0, y0 = track[index - 1]
+        t1, x1, y1 = track[index]
+        dx, dy = x1 - x0, y1 - y0
+        length_sq = dx * dx + dy * dy
+        if length_sq <= 1e-9:
+            proj = 0.0
+        else:
+            proj = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / length_sq))
+        px, py = x0 + proj * dx, y0 + proj * dy
+        gap = distance(x, y, px, py)
+        if gap < best_d:
+            best_d = gap
+            best_t = t0 + proj * (t1 - t0)
+    return best_t
+
+
 def correction_angle(
     current_xy: tuple[float, float],
     heading: float,
@@ -492,7 +524,11 @@ def correction_angle(
     朝「当前进度 + ahead_seconds」的航线点算方位，再和当前朝向比——
     朝前方的点飞不会因为落后而原地打转。
     """
-    aim = aim_point(track, elapsed, ahead_seconds)
+    # 按实际位置算进度（而不是墙上时间）：快慢差异不会让瞄准点错位。
+    progress = nearest_track_time(track, current_xy[0], current_xy[1])
+    if progress is None:
+        progress = elapsed
+    aim = aim_point(track, progress, ahead_seconds)
     if aim is None:
         return None
     want = bearing_between(current_xy, aim)
