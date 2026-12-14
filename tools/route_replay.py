@@ -271,6 +271,7 @@ def main() -> int:
         if not values:
             return None
         values.sort()
+        last_heading_samples = list(values)
         return (values[len(values) // 2] + offset) % 360.0
 
     route_bearing = initial_bearing(route["track"])
