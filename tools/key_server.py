@@ -32,19 +32,27 @@ def log(message: str) -> None:
 
 
 
-def _wait_until(target: float) -> None:
+def _wait_until(target: float, poll=None) -> None:
     """等到 perf_counter 的 target 时刻，精度约 1ms。
 
     Windows 上 time.sleep 的粒度约 15ms，而大轻功起手的「双击 W」是
     95ms 按住 + 100ms 间隔这种紧凑时序——抖动一大，游戏就把两下当成两次
     独立按键、不进大轻功（2026-12-07 实测：录制时能飞，回放时被吞）。
     做法：最后 15ms 不用 sleep、改自旋等待，把精度拉回来。
+
+    poll：可选的轮询回调（每 ~15ms 调一次）。用于在等待下一个事件的空档里
+    也检查注入文件——纠偏键写入后立刻执行，而不是等到下一个事件才被读到
+    （2026-12-14 实测：注入晚 1.5~2 秒才执行，那时已开始滑翔、转向无效）。
     """
     while True:
+        if poll is not None:
+            poll()
         left = target - time.perf_counter()
         if left <= 0:
             return
-        if left > 0.015:
+        if left > 0.030:
+            time.sleep(0.015)
+        elif left > 0.015:
             time.sleep(left - 0.010)
 
 
@@ -61,28 +69,34 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
     cancel_path = ROOT / "debug" / "key_cancel"
     inject_path = ROOT / "debug" / "key_inject.jsonl"
     inject_offset = 0
+
+    def poll_injects() -> None:
+        """运行中注入：客户端往 key_inject.jsonl 追加 {"key":"[","hold_ms":28}，
+        服务端读到就按——事件间隙也轮询，不只是事件循环里读一次。"""
+        nonlocal inject_offset
+        if not allow_inject:
+            return
+        try:
+            text = inject_path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            text = ""
+        if len(text) > inject_offset:
+            for line in text[inject_offset:].splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    cmd = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                ikey = str(cmd.get("key", ""))
+                if ikey:
+                    keyboard.press(ikey, hold_ms=int(cmd.get("hold_ms", 30)))
+                    log(f"inject press {ikey}")
+            inject_offset = len(text)
+
     for event in events:
-        # 运行中注入：客户端回放期间想纠偏，就往 key_inject.jsonl 追加
-        # {"key":"[","hold_ms":28}；服务端在按键间隙顺手执行，时间线不中断。
-        if allow_inject:
-            try:
-                text = inject_path.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                text = ""
-            if len(text) > inject_offset:
-                for line in text[inject_offset:].splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        cmd = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    ikey = str(cmd.get("key", ""))
-                    if ikey:
-                        keyboard.press(ikey, hold_ms=int(cmd.get("hold_ms", 30)))
-                        log(f"inject press {ikey}")
-                inject_offset = len(text)
+        poll_injects()
         # 允许中途取消：客户端中止回放时写 key_cancel，否则 play 会把剩下几十秒
         # 的按键全部按完（release_all 还排在它后面）。
         if cancel_path.exists():
@@ -100,7 +114,7 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
             continue
         if seg_to is not None and dt >= seg_to:
             break
-        _wait_until(base + dt - seg_from)
+        _wait_until(base + dt - seg_from, poll=poll_injects)
         key = str(event.get("key", ""))
         if not key:
             continue
