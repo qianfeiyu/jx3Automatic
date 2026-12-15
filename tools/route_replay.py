@@ -424,7 +424,10 @@ def main() -> int:
                         if elapsed - last_inject >= args.inject_cooldown:
                             last_inject = elapsed
                             keys.inject(key, hold)
-                            print(f"     注入纠偏 {key} {hold}ms（差 {diff:+.1f}°，"
+                            # 空中转视角只是改了朝向，还要按一下空格进入下一段轻功，
+                            # 新方向才会真正生效（2026-12-16 主人指出）。
+                            keys.inject("space", 40)
+                            print(f"     注入纠偏 {key} {hold}ms + 空格（差 {diff:+.1f}°，"
                                   f"偏离 {gap_now / UNITS_PER_CHI:.0f} 尺）")
             # 偏离拉大时与其继续硬纠（很容易蹭到屋顶/山体摔死，2026-11-30 实测），
             # 不如就地降落：剩下的路交给地面避障走过去，慢但不会死。

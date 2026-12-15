@@ -97,19 +97,40 @@ def describe(chain: dict) -> str:
 
 
 def clear_ui(log=print) -> None:
-    """按两次 ESC 清掉残留弹窗。
+    """按 ESC 清弹窗；如果按出了「系统设置」面板，再按一次把它关掉。
 
     实测坑（2026-11-29）：上一步在目标点按 F 会弹出任务对话，窗口开着时
     游戏吞掉 WASD——按键服务日志显示 play 正常执行，角色却一动不动。
+
+    另一个坑（2026-12-16）：本来没弹窗时，ESC 会把「系统设置」面板按出来；
+    面板挡着屏幕、后续的点击/按键落空。按完 ESC 看一眼屏幕，出现「系统设置」
+    就再按一次 ESC 关掉（它出现就说明这一步本来不需要清弹窗）。
     """
     try:
         sys.path.insert(0, str(ROOT))
         from jx3auto.features.flight.keyclient import KeyClient
 
         keys = KeyClient()
+        try:
+            from jx3auto.core.capture import grab_window
+            from jx3auto.core.window import find_window
+            from jx3auto.core.ocr import has_text
+
+            info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+
+            def system_menu_open() -> bool:
+                return has_text(grab_window(info), "系统设置")
+        except Exception:  # noqa: BLE001
+            def system_menu_open() -> bool:
+                return False
+
         for _ in range(2):
             keys.press("esc", 60)
-            time.sleep(0.35)
+            time.sleep(0.45)
+            if system_menu_open():
+                keys.press("esc", 60)
+                time.sleep(0.45)
+                break
         log("  → 已按 ESC 清弹窗")
     except Exception as error:  # noqa: BLE001 - 清 UI 失败不该中断整条链
         log(f"  → 清弹窗失败（忽略）：{error}")
