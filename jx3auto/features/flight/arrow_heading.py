@@ -31,7 +31,7 @@ ARROW_ROI = (134, 98, 48, 48)
 # 正常箭头面积 84~114；实测异常帧都在 159~242——那是箭头和地图线条粘成一块了
 AREA_RANGE = (50, 150)
 # 正常箭头扁平度 2.9~11.7，粘黏帧会掉到 1.1~1.4
-MIN_ELONGATION = 2.2
+MIN_ELONGATION = 1.6
 
 
 def _largest_blob(image) -> np.ndarray | None:
