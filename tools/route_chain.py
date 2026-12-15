@@ -119,7 +119,9 @@ def clear_ui(log=print) -> None:
             info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
 
             def system_menu_open() -> bool:
-                return has_text(grab_window(info), "系统设置")
+                # 只查面板标题那一块——整屏 OCR 要 5.8 秒，clear_ui 会从 1.5 秒
+                # 涨到 10 秒多。
+                return has_text(grab_window(info), "系统设置", (1000, 380, 600, 180))
         except Exception:  # noqa: BLE001
             def system_menu_open() -> bool:
                 return False
@@ -136,6 +138,36 @@ def clear_ui(log=print) -> None:
         log(f"  → 清弹窗失败（忽略）：{error}")
 
 
+def _find_text_best(frame, text: str, region: tuple[int, int, int, int] | None):
+    """OCR 找文字，返回最高分命中的中心 (cx, cy)。复用进程内的 OCR 引擎。"""
+    from jx3auto.core.ocr import engine
+
+    crop = frame
+    ox = oy = 0
+    if region is not None:
+        x, y, w, h = region
+        crop = frame[y : y + h, x : x + w]
+        ox, oy = x, y
+    try:
+        result, _ = engine()(crop)
+    except Exception:  # noqa: BLE001
+        return None
+    hits = []
+    for row in result or []:
+        if len(row) < 3:
+            continue
+        box, got, score = row[0], str(row[1]), float(row[2])
+        if text not in got:
+            continue
+        xs = [p[0] for p in box]
+        ys = [p[1] for p in box]
+        hits.append((score, int(sum(xs) / len(xs)) + ox, int(sum(ys) / len(ys)) + oy))
+    if not hits:
+        return None
+    hits.sort(reverse=True)
+    return hits[0][1], hits[0][2]
+
+
 def click_texts(texts: list, dry_run: bool = False) -> int:
     """依次点屏幕上的文字（例如先点任务名展开详情，再点「接受任务」）。
 
@@ -143,25 +175,42 @@ def click_texts(texts: list, dry_run: bool = False) -> int:
     **限定区域很重要**：同一个任务名在右侧任务追踪栏里也会出现，
     不限定就会点到追踪栏上去（2026-12-04 实测）。
     """
+    # 2026-12-16 优化：以前每个点击都起一个 click_text.py 子进程，每次都要重新
+    # import + 初始化 RapidOCR（实测 3.4 秒一次）。现在直接在本进程用缓存的 OCR
+    # 引擎（第一次加载模型，之后每次约 0.5 秒）。
+    if not dry_run:
+        import win32gui
+
+        from jx3auto.core.capture import grab_window
+        from jx3auto.core.window import ensure_foreground, find_window
+        from jx3auto.features.flight.keyclient import KeyClient
+
+        info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+        keys = KeyClient()
+
     for item in texts:
         if isinstance(item, dict):
             text = str(item.get("text", ""))
-            region = str(item.get("region", "") or "")
+            region_str = str(item.get("region", "") or "")
         else:
             text = str(item)
-            region = ""
-        cmd = [sys.executable, str(ROOT / "tools" / "click_text.py"), "--text", text]
-        if region:
-            cmd += ["--region", region]
-        if dry_run:
-            cmd.append("--dry-run")
+            region_str = ""
         print(f"  → 点击「{text}」")
         if dry_run:
             continue
-        result = subprocess.run(cmd, cwd=str(ROOT))
-        if result.returncode != 0:
-            print(f"  ✗ 点不到「{text}」（退出码 {result.returncode}）")
-            return result.returncode
+        region = None
+        if region_str:
+            region = tuple(int(v) for v in region_str.split(","))
+        ensure_foreground(info.hwnd)
+        time.sleep(0.25)
+        center = _find_text_best(grab_window(info), text, region)
+        if center is None:
+            print(f"  ✗ 没找到「{text}」")
+            return 3
+        cx, cy = center
+        sx, sy = win32gui.ClientToScreen(info.hwnd, (cx, cy))
+        keys.click(sx, sy)
+        print(f"  → 已点击 客户区({cx}, {cy}) → 屏幕({sx}, {sy})")
         time.sleep(0.8)
     return 0
 
@@ -172,6 +221,18 @@ def click_templates(items: list, dry_run: bool = False) -> int:
     喂龟实测：第一次点经常落空（追踪栏刚刷新/图标还没就绪），第二次才成功。
     所以默认重试 3 次、每次间隔 1.5 秒——点不到不该让整条链失败。
     """
+    if not dry_run:
+        import win32gui
+
+        from jx3auto.core.capture import grab_window
+        from jx3auto.core.run import resolve_template
+        from jx3auto.core.vision import best_match, load_template
+        from jx3auto.core.window import ensure_foreground, find_window
+        from jx3auto.features.flight.keyclient import KeyClient
+
+        info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+        keys = KeyClient()
+
     for item in items:
         if isinstance(item, dict):
             template = str(item.get("template", ""))
@@ -181,21 +242,37 @@ def click_templates(items: list, dry_run: bool = False) -> int:
             template, region, tries = str(item), "", 3
         code = 1
         for attempt in range(1, tries + 1):
-            cmd = [sys.executable, str(ROOT / "tools" / "click_template.py"),
-                   "--template", template]
-            if region:
-                cmd += ["--region", region]
-            if dry_run:
-                cmd.append("--dry-run")
             print(f"  → 模板点击「{template}」（第 {attempt}/{tries} 次）")
             if dry_run:
                 code = 0
                 break
-            result = subprocess.run(cmd, cwd=str(ROOT))
-            code = result.returncode
-            if code == 0:
-                break
-            time.sleep(1.5)
+            path = resolve_template(ROOT / "templates", template)
+            if path is None or not Path(path).exists():
+                print(f"  ✗ 找不到模板：templates/{template}.png")
+                return 2
+            tpl = load_template(path)
+            ensure_foreground(info.hwnd)
+            time.sleep(0.25)
+            frame = grab_window(info)
+            offset = (0, 0)
+            if region:
+                x, y, w, h = (int(v) for v in region.split(","))
+                frame = frame[y : y + h, x : x + w]
+                offset = (x, y)
+            match = best_match(frame, tpl, 0.85)
+            if match is None:
+                print(f"  ✗ 没匹配到「{template}」")
+                code = 3
+                time.sleep(1.5)
+                continue
+            cx = int(match.center[0]) + offset[0]
+            cy = int(match.center[1]) + offset[1]
+            sx, sy = win32gui.ClientToScreen(info.hwnd, (cx, cy))
+            keys.click(sx, sy)
+            print(f"  → 找到「{template}」score={match.score:.2f} 客户区({cx}, {cy})")
+            time.sleep(0.8)
+            code = 0
+            break
         if code != 0:
             print(f"  ✗ 点了 {tries} 次都没匹配到「{template}」")
             return code
