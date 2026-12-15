@@ -56,6 +56,22 @@ RELEASE_GRACE_S = 1.5
 
 
 
+def _next_space_lead(timeline: list[dict], elapsed: float) -> float | None:
+    """距离下一次「录制的空格按下」（纵跃 / 进入下一段轻功）还有多少秒。
+
+    空中转视角只是改了镜头方向，方向要到下一次纵跃才真正生效（主人 2026-12-16
+    指出）。所以纠偏要卡在那个空格前一点点注入转向，而不是随便什么时候转；
+    也不能自己补空格——那会打乱录制的空格式节奏，后面的时间线就对不上了。
+    """
+    best = None
+    for event in timeline:
+        if event.get("key") == "space" and event.get("down") and event["dt"] > elapsed:
+            lead = event["dt"] - elapsed
+            if best is None or lead < best:
+                best = lead
+    return best
+
+
 def route_is_flight(track: list[tuple[float, float, float]], timeline: list[dict] | None = None) -> bool:
     """路线是飞行还是走路？看**平滑后**的瞬时速度高分位 + 起手按键模式。
 
@@ -421,14 +437,16 @@ def main() -> int:
                         key = "]" if diff > 0 else "["
                         # 只补一半误差 + 冷却，避免一次转飞或连续叠加
                         hold = inject_hold(diff)
-                        if elapsed - last_inject >= args.inject_cooldown:
+                        lead = _next_space_lead(timeline, elapsed)
+                        # 只在「下一次录制空格前 0.6 秒内」注入：转视角后要等那次
+                        # 纵跃才真正改方向（不能自己补空格，会打乱回放节奏）。
+                        ready = lead is not None and lead <= 0.6
+                        if ready and elapsed - last_inject >= args.inject_cooldown:
                             last_inject = elapsed
                             keys.inject(key, hold)
-                            # 空中转视角只是改了朝向，还要按一下空格进入下一段轻功，
-                            # 新方向才会真正生效（2026-12-16 主人指出）。
-                            keys.inject("space", 40)
-                            print(f"     注入纠偏 {key} {hold}ms + 空格（差 {diff:+.1f}°，"
-                                  f"偏离 {gap_now / UNITS_PER_CHI:.0f} 尺）")
+                            print(f"     注入纠偏 {key} {hold}ms（差 {diff:+.1f}°，"
+                                  f"偏离 {gap_now / UNITS_PER_CHI:.0f} 尺，"
+                                  f"距下次纵跃 {lead:.2f}s）")
             # 偏离拉大时与其继续硬纠（很容易蹭到屋顶/山体摔死，2026-11-30 实测），
             # 不如就地降落：剩下的路交给地面避障走过去，慢但不会死。
             if args.land_above > 0 and gap_now > args.land_above and not early_land:
