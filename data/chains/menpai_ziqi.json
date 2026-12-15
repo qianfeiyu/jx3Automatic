@@ -1,0 +1,49 @@
+{
+  "name": "门派日常·静坐参悟（纯阳·东来紫气满函关）",
+  "note": "神行点→任务板接勤修不辍→柒柒接子任务→飞仰天池→点追踪栏任务图标开始参悟（60 秒读条）→飞回柒柒交任务。2026-12-16 手工验证通过。注意：图标要在仰天池（紫气东来-日常）附近点才生效，在柒柒处点没反应。",
+  "steps": [
+    {
+      "goto": "纯阳日常-任务板",
+      "goto_rounds": 16,
+      "click_text": [
+        { "text": "勤修不辍", "region": "60,140,470,520" },
+        { "text": "接受任务", "region": "60,180,470,620" }
+      ],
+      "wait_s": 2
+    },
+    {
+      "route": "route_board_to_qiqi_1204-002020",
+      "walk_target": "纯阳日常-柒柒"
+    },
+    {
+      "click_text": [
+        { "text": "东来紫气", "region": "60,180,600,420" },
+        { "text": "接受任务", "region": "60,180,600,700" }
+      ],
+      "wait_s": 2,
+      "clear_ui": false
+    },
+    {
+      "route": "route_qiqi_to_yangtianchi_1205-013701",
+      "walk_target": "紫气东来-日常"
+    },
+    {
+      "click_template": [
+        { "template": "quest/zhaoqi_item", "region": "2050,840,520,180", "tries": 3 }
+      ],
+      "wait_s": 62
+    },
+    {
+      "route": "route_yangtianchi_to_qiqi_1205-014048",
+      "walk_target": "纯阳日常-柒柒"
+    },
+    {
+      "click_text": [
+        { "text": "东来紫气", "region": "60,180,600,520" },
+        { "text": "交任务", "region": "60,180,600,700" }
+      ],
+      "wait_s": 2,
+      "clear_ui": false
+    }
+  ]
+}
