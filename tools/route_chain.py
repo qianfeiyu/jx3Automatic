@@ -33,6 +33,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 CHAINS = ROOT / "data" / "chains"
 ROUTES = ROOT / "data" / "flights"
 
@@ -52,7 +54,9 @@ def load_chain(name: str) -> dict:
         goto_target = str(step.get("goto", "")).strip()
         templates = step.get("click_template") or []
         snow = step.get("clear_snow")
-        if not (route or clicks or goto_target or templates or snow):
+        points = step.get("click_points") or []
+        keys_list = step.get("press_keys") or []
+        if not (route or clicks or goto_target or templates or snow or points or keys_list):
             raise ValueError(
                 f"第 {index} 步没有任何动作（route / goto / click_text / click_template 都为空）"
             )
@@ -84,6 +88,10 @@ def describe(chain: dict) -> str:
         tpl_txt = f" 图标[{'/'.join(tpl_names)}]" if tpl_names else ""
         if step.get("clear_snow"):
             tpl_txt += " 巡航扫雪"
+        if step.get("click_points"):
+            tpl_txt += " 点坐标%s" % step["click_points"]
+        if step.get("press_keys"):
+            tpl_txt += " 按键%s" % step["press_keys"]
         lines.append(f"  {index}. {route} → {walk}{click_txt}{tpl_txt}{tail}")
     return "\n".join(lines)
 
@@ -173,6 +181,48 @@ def click_templates(items: list, dry_run: bool = False) -> int:
     return 0
 
 
+def click_points(points: list, dry_run: bool = False) -> int:
+    """按屏幕绝对坐标点击（例如九宫格拼图的格子）。"""
+    from jx3auto.features.flight.keyclient import KeyClient
+
+    keys = KeyClient()
+    if not keys.ping():
+        print("  ✗ 按键服务无响应")
+        return 2
+    for item in points:
+        if isinstance(item, dict):
+            x, y = int(item.get("x", 0)), int(item.get("y", 0))
+            wait = float(item.get("wait_s", 0.8))
+        else:
+            x, y = int(item[0]), int(item[1])
+            wait = 0.8
+        print(f"  → 点击屏幕 ({x},{y})")
+        if dry_run:
+            continue
+        keys.click(x, y)
+        time.sleep(wait)
+    return 0
+
+
+def press_keys(keys_list: list, dry_run: bool = False) -> int:
+    """按若干个键（例如 f 打开对话、esc 关面板）。"""
+    from jx3auto.features.flight.keyclient import KeyClient
+
+    keys = KeyClient()
+    if not keys.ping():
+        print("  ✗ 按键服务无响应")
+        return 2
+    for item in keys_list:
+        key = str(item if not isinstance(item, dict) else item.get("key", ""))
+        wait = 0.6 if not isinstance(item, dict) else float(item.get("wait_s", 0.6))
+        print(f"  → 按键「{key}」")
+        if dry_run:
+            continue
+        keys.press(key, hold_ms=80)
+        time.sleep(wait)
+    return 0
+
+
 def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     """跑一步，返回退出码。"""
     route = str(step.get("route", "") or "")
@@ -243,6 +293,18 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     templates = step.get("click_template") or []
     if templates:
         code = click_templates(templates, dry_run=dry_run)
+        if code != 0:
+            return code
+
+    keys_list = step.get("press_keys") or []
+    if keys_list:
+        code = press_keys(keys_list, dry_run=dry_run)
+        if code != 0:
+            return code
+
+    points = step.get("click_points") or []
+    if points:
+        code = click_points(points, dry_run=dry_run)
         if code != 0:
             return code
 

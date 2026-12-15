@@ -1,0 +1,63 @@
+{
+  "name": "门派日常·写符（纯阳·灵笔挥毫写符笺）",
+  "note": "神行点→任务板接勤修不辍→柒柒接子任务→按 F 对话点「画灵符」开九宫格拼图→点左上格两次→关面板→按 F 对话交任务。2026-12-16 手工验证通过。",
+  "steps": [
+    {
+      "goto": "纯阳日常-任务板",
+      "goto_rounds": 16,
+      "click_text": [
+        { "text": "勤修不辍", "region": "60,140,470,520" },
+        { "text": "接受任务", "region": "60,180,470,620" }
+      ],
+      "wait_s": 2
+    },
+    {
+      "route": "route_board_to_qiqi_1204-002020",
+      "walk_target": "纯阳日常-柒柒"
+    },
+    {
+      "click_text": [
+        { "text": "灵笔挥毫", "region": "60,180,600,420" },
+        { "text": "接受任务", "region": "60,180,600,700" }
+      ],
+      "wait_s": 2,
+      "clear_ui": false
+    },
+    {
+      "press_keys": ["f"],
+      "wait_s": 1.2
+    },
+    {
+      "click_text": [
+        { "text": "画灵符", "region": "60,180,600,420" }
+      ],
+      "wait_s": 1.5,
+      "clear_ui": false
+    },
+    {
+      "click_points": [
+        [140, 285],
+        [140, 285]
+      ],
+      "wait_s": 1.5,
+      "clear_ui": false
+    },
+    {
+      "press_keys": ["esc"],
+      "wait_s": 0.6,
+      "clear_ui": false
+    },
+    {
+      "press_keys": ["f"],
+      "wait_s": 1.2
+    },
+    {
+      "click_text": [
+        { "text": "灵笔挥毫", "region": "60,180,600,520" },
+        { "text": "交任务", "region": "60,180,600,700" }
+      ],
+      "wait_s": 2,
+      "clear_ui": false
+    }
+  ]
+}
