@@ -22,6 +22,20 @@
       "walk_target": "纯阳日常-柒柒"
     },
     {
+      "click_text": [
+        {
+          "text": "沁芳诱灵",
+          "region": "60,180,600,420"
+        },
+        {
+          "text": "接受任务",
+          "region": "60,180,600,700"
+        }
+      ],
+      "wait_s": 2,
+      "clear_ui": false
+    },
+    {
       "route": "route_qiqi_to_wugui_1126-234338",
       "walk_target": "喂乌龟-任务点"
     },
