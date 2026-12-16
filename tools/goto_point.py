@@ -208,6 +208,38 @@ def main() -> int:
                     return True
             return False
 
+        def dialog_open() -> bool:
+            """左侧有没有对话面板文字（正常任务对话有；误进过场时 UI 全隐藏）。"""
+            crop = grab()[100:800, 40:740]
+            result, _ = _get_ocr()(crop)
+            return any(len(row) >= 2 and str(row[1]).strip() for row in (result or []))
+
+        def press_interact() -> bool:
+            """按 F 并确认对话真的开了；按错 NPC（进过场）就 ESC 退出，返回 False 继续靠近。"""
+            keys.press(args.key, hold_ms=60)
+            time.sleep(1.0)
+            if dialog_open():
+                print(f"已按 {args.key}")
+                return True
+            print("    按 F 后没看到对话面板（可能误点了别的 NPC/进了过场）→ ESC 退出后继续靠近")
+            keys.press("esc", 60)
+            time.sleep(0.6)
+            result, _ = _get_ocr()(grab())
+            if any(len(row) >= 2 and "系统设置" in str(row[1]) for row in (result or [])):
+                keys.press("esc", 60)
+                time.sleep(0.5)
+            return False
+
+        def nudge_closer() -> None:
+            """按 F 点到旁边的 NPC 了 → 朝目标再挪一小步，让自己比旁边那个更近。"""
+            dx2, dy2 = goal_x - here.x, goal_y - here.y
+            brg = (90.0 - math.degrees(math.atan2(dy2, dx2))) % 360.0
+            align_bearing(brg, heading, keys, tol=10.0, rounds=3, fine=False)
+            keys.key_down("w")
+            time.sleep(0.25)
+            keys.key_up("w")
+            time.sleep(0.35)
+
         def escape(phase: int) -> None:
             """撞墙后的物理脱困。
 
@@ -265,8 +297,10 @@ def main() -> int:
             if dh <= stop_units:
                 print("已进入交互范围")
                 if interact and not args.no_interact:
-                    keys.press(args.key, hold_ms=60)
-                    print(f"已按 {args.key}")
+                    if press_interact():
+                        return 0
+                    nudge_closer()
+                    continue
                 return 0
 
             # 落地后先看距离：已经能看到【F】提示就直接交互，不必先转朝向。
@@ -274,9 +308,10 @@ def main() -> int:
             # 「读朝向→转向」才交互，白白多花 1~2 秒；交互只看有没有【F】提示。
             if interact and not args.no_interact and dh <= 520.0 and f_prompt():
                 print("已进入交互范围（看到【F】提示），直接交互")
-                keys.press(args.key, hold_ms=60)
-                print(f"已按 {args.key}")
-                return 0
+                if press_interact():
+                    return 0
+                nudge_closer()
+                continue
 
             if path_waypoints is not None:
                 # 航点跟随：先推进索引（离当前航点足够近就换下一个），再只朝当前航点走。
@@ -333,9 +368,9 @@ def main() -> int:
                 # 距离已经够近，但按不按 F 取决于真看到交互提示——看不到就继续小步靠近
                 if interact and not args.no_interact and f_prompt():
                     print("已进入交互范围（看到【F】提示）")
-                    keys.press(args.key, hold_ms=60)
-                    print(f"已按 {args.key}")
-                    return 0
+                    if press_interact():
+                        return 0
+                    continue
                 if relaxed:
                     print("     （目标格被墙占，已到旁边最近处，但还没看到【F】提示，继续靠）")
 
@@ -375,8 +410,10 @@ def main() -> int:
 
             # 偏差大先粗转一次（近处也转，保证大方向大致对，避免原地乱走）
             if abs(diff) > COARSE_TURN:
-                keys.turn_key(turn_key_for(diff), deg_to_ms(min(abs(diff), 40.0)))
-                time.sleep(0.4)
+                # 闭环粗转（Turner 按实测转速自校正）。旧的固定 deg_to_ms 按 200°/s
+                # 估算，实际转速偏差大时会转过头、左右摆（2026-12-16 在柒柒 6 尺处
+                # 实测：差 +8 → +123 → +90 → +60 一直收敛不了）。
+                align_bearing(bearing, heading, keys, tol=TURN_THRESHOLD, rounds=5, fine=False)
                 continue
             # 中等偏差且离得还远：走闭环精调（含鼠标微调）
             if abs(diff) > TURN_THRESHOLD and dh > CLOSE_UNITS:
@@ -436,9 +473,8 @@ def main() -> int:
         if best_dh <= max(stop_units * 1.6, grid.cell_units, ACCEPT_UNITS):
             if interact and not args.no_interact and f_prompt():
                 print(f"「{label}」轮次用尽但最近已到 {best_dh / UNITS_PER_CHI:.1f} 尺，且看到【F】提示，按到达处理")
-                keys.press(args.key, hold_ms=60)
-                print(f"已按 {args.key}")
-                return 0
+                if press_interact():
+                    return 0
             print(f"「{label}」轮次用尽，最近 {best_dh / UNITS_PER_CHI:.1f} 尺但没看到【F】提示，不算到位")
         print(f"「{label}」轮次用尽，可能还没到（最近 {best_dh / UNITS_PER_CHI:.1f} 尺）")
         return 3

@@ -327,6 +327,7 @@ def main() -> int:
     aborted_reason = None
     worst = 0.0
     early_land = False
+    over_limit = False
 
     if args.no_monitor:
         print("开始回放（不监控）…")
@@ -427,7 +428,7 @@ def main() -> int:
                 now_trace = heading()
                 print(f"      [trace] +{elapsed:4.1f}s 偏离 {gap_now / UNITS_PER_CHI:4.1f} 尺 "
                       f"朝向 {None if now_trace is None else round(now_trace,1)} 采样 {last_heading_samples}")
-            if (args.correct and "w" in held_at(timeline, elapsed)
+            if (args.correct and not over_limit and "w" in held_at(timeline, elapsed)
                     and gap_now > args.correct_at):
                 now_heading = heading()
                 if now_heading is not None:
@@ -459,18 +460,15 @@ def main() -> int:
                 # 反而一路飞到地图边界（2026-12-02）。直接松手，剩下的交给物理/步行。
                 keys.release_all()
                 break
-            if gap_now > args.deviation:
+            if gap_now > args.deviation and not over_limit:
+                over_limit = True
                 aborted_reason = (
                     f"横向偏航 {gap_now / UNITS_PER_CHI:.0f} 尺"
                     f"超过 {args.deviation / UNITS_PER_CHI:.0f} 尺"
                 )
-                keys.cancel_play()
-                time.sleep(0.2)
-                if args.land == "vertical":
-                    _land_safely(keys, grab, read_coords)
-                else:
-                    keys.release_all()
-                break
+                # 不再中途取消回放：空中松手 = 自由落体摔死（2026-12-16 实测两次）。
+                # 停止纠偏，让时间线继续跑完——录制结尾的落地动作会把角色带下来。
+                print(f"  ⚠ {aborted_reason} → 停止纠偏，把时间线放完（中途松手会摔死）")
     else:
         # 分段回放（实验）：每段原子执行，段间量一次坐标/朝向并纠偏
         print(f"开始回放（每 {args.segment:.0f} 秒一段，段间纠偏{'开' if args.correct else '关'}）…")
@@ -539,7 +537,7 @@ def main() -> int:
         print(f"  当前离录制终点 {rest:.0f} 单位（约 {rest / UNITS_PER_CHI:.1f} 尺）")
 
     # 最后一段：走过去（飞不准但走能走准）
-    if args.walk_target and aborted_reason is None:
+    if args.walk_target and (aborted_reason is None or over_limit):
         if rest is not None and rest <= 9000:
             print(f"\n落地后步行到「{args.walk_target}」…")
             walk_result = subprocess.run(
@@ -552,6 +550,9 @@ def main() -> int:
             if walk_result.returncode != 0:
                 print(f"  步行失败（退出码 {walk_result.returncode}）——这一步没完成，链应该停下")
                 return 7
+            if over_limit:
+                print("  偏离超限但已走到目标 → 按成功处理")
+                return 0
         else:
             print("  落地离目标太远（或读不到坐标），不步行")
     return 0 if aborted_reason is None else 6
