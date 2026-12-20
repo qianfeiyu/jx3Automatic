@@ -96,48 +96,6 @@ def describe(chain: dict) -> str:
     return "\n".join(lines)
 
 
-def clear_ui(log=print) -> None:
-    """按 ESC 清弹窗；如果按出了「系统设置」面板，再按一次把它关掉。
-
-    实测坑（2026-11-29）：上一步在目标点按 F 会弹出任务对话，窗口开着时
-    游戏吞掉 WASD——按键服务日志显示 play 正常执行，角色却一动不动。
-
-    另一个坑（2026-12-16）：本来没弹窗时，ESC 会把「系统设置」面板按出来；
-    面板挡着屏幕、后续的点击/按键落空。按完 ESC 看一眼屏幕，出现「系统设置」
-    就再按一次 ESC 关掉（它出现就说明这一步本来不需要清弹窗）。
-    """
-    try:
-        sys.path.insert(0, str(ROOT))
-        from jx3auto.features.flight.keyclient import KeyClient
-
-        keys = KeyClient()
-        try:
-            from jx3auto.core.capture import grab_window
-            from jx3auto.core.window import find_window
-            from jx3auto.core.ocr import has_text
-
-            info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
-
-            def system_menu_open() -> bool:
-                # 只查面板标题那一块——整屏 OCR 要 5.8 秒，clear_ui 会从 1.5 秒
-                # 涨到 10 秒多。
-                return has_text(grab_window(info), "系统设置", (1000, 380, 600, 180))
-        except Exception:  # noqa: BLE001
-            def system_menu_open() -> bool:
-                return False
-
-        for _ in range(2):
-            keys.press("esc", 60)
-            time.sleep(0.45)
-            if system_menu_open():
-                keys.press("esc", 60)
-                time.sleep(0.45)
-                break
-        log("  → 已按 ESC 清弹窗")
-    except Exception as error:  # noqa: BLE001 - 清 UI 失败不该中断整条链
-        log(f"  → 清弹窗失败（忽略）：{error}")
-
-
 def _find_text_best(frame, text: str, region: tuple[int, int, int, int] | None):
     """OCR 找文字，返回最高分命中的中心 (cx, cy)。复用进程内的 OCR 引擎。"""
     from jx3auto.core.ocr import engine
@@ -346,9 +304,6 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
         cmd += ["--extra-tail", str(extra_tail)]
     if dry_run:
         cmd.append("--dry-run")
-
-    if not dry_run and step.get("clear_ui", True):
-        clear_ui()
 
     if goto_target:
         cmd = [sys.executable, str(ROOT / "tools" / "goto_point.py"),

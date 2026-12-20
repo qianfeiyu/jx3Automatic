@@ -32,8 +32,7 @@
           "region": "60,180,600,700"
         }
       ],
-      "wait_s": 2,
-      "clear_ui": false
+      "wait_s": 2
     },
     {
       "goto": "积雪-刷新点1",
@@ -63,8 +62,7 @@
           "region": "60,180,600,700"
         }
       ],
-      "wait_s": 2,
-      "clear_ui": false
+      "wait_s": 2
     }
   ]
 }

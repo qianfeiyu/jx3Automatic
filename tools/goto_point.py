@@ -209,10 +209,24 @@ def main() -> int:
             return False
 
         def dialog_open() -> bool:
-            """左侧有没有对话面板文字（正常任务对话有；误进过场时 UI 全隐藏）。"""
-            crop = grab()[100:800, 40:740]
+            """左侧是不是真正打开了任务对话面板。
+
+            不能只看「有没有文字」：左上角血量数字（2820/2820）、聊天栏也在这一块，
+            永远有字（2026-12-20 实测：误判成对话已开，其实按 F 进了于睿的过场）。
+            对话面板的特征文字：任务名（纯阳·…）、勤修不辍、活动任务等。
+            """
+            # 裁剪到对话面板那块（x 40~660）——再宽就会把右边 NPC 的名牌
+            # （「纯阳·守卫」在 x≈708）也算进来，又是误判（2026-12-20 实测）。
+            crop = grab()[110:780, 40:660]
             result, _ = _get_ocr()(crop)
-            return any(len(row) >= 2 and str(row[1]).strip() for row in (result or []))
+            for row in result or []:
+                if len(row) < 2:
+                    continue
+                text = str(row[1])
+                if ("纯阳·" in text or "勤修不辍" in text or "活动任务" in text
+                        or "接受任务" in text or "交任务" in text or "画灵符" in text):
+                    return True
+            return False
 
         def press_interact() -> bool:
             """按 F 并确认对话真的开了；按错 NPC（进过场）就 ESC 退出，返回 False 继续靠近。"""
