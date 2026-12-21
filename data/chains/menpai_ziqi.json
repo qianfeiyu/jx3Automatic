@@ -15,7 +15,7 @@
           "region": "60,180,470,620"
         }
       ],
-      "wait_s": 2
+      "wait_s": 1
     },
     {
       "route": "route_board_to_qiqi_1204-002020",
@@ -32,7 +32,7 @@
           "region": "60,180,600,700"
         }
       ],
-      "wait_s": 2
+      "wait_s": 1
     },
     {
       "route": "route_qiqi_to_yangtianchi_1205-013701",
@@ -63,7 +63,7 @@
           "region": "60,180,600,700"
         }
       ],
-      "wait_s": 2
+      "wait_s": 1
     }
   ]
 }

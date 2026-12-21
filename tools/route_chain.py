@@ -169,7 +169,7 @@ def click_texts(texts: list, dry_run: bool = False) -> int:
         sx, sy = win32gui.ClientToScreen(info.hwnd, (cx, cy))
         keys.click(sx, sy)
         print(f"  → 已点击 客户区({cx}, {cy}) → 屏幕({sx}, {sy})")
-        time.sleep(0.8)
+        time.sleep(0.4)
     return 0
 
 
@@ -228,7 +228,7 @@ def click_templates(items: list, dry_run: bool = False) -> int:
             sx, sy = win32gui.ClientToScreen(info.hwnd, (cx, cy))
             keys.click(sx, sy)
             print(f"  → 找到「{template}」score={match.score:.2f} 客户区({cx}, {cy})")
-            time.sleep(0.8)
+            time.sleep(0.4)
             code = 0
             break
         if code != 0:
@@ -318,7 +318,7 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
             if result.returncode != 0:
                 print(f"  ✗ 走不到「{goto_target}」（退出码 {result.returncode}），链在这里停下")
                 return result.returncode
-        time.sleep(0.8)
+        time.sleep(0.3)
 
     if snow:
         cmd = [sys.executable, str(ROOT / "tools" / "clear_snow_patrol.py")]
@@ -335,7 +335,7 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
             if result.returncode != 0:
                 print(f"  ✗ 扫雪没扫完（退出码 {result.returncode}），链在这里停下")
                 return result.returncode
-        time.sleep(0.8)
+        time.sleep(0.3)
 
     clicks = step.get("click_text") or []
     if clicks:

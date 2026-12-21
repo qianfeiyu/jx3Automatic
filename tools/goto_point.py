@@ -26,7 +26,7 @@ from jx3auto.features.flight.arrow_heading import MinimapHeading  # noqa: E402
 from jx3auto.features.nav.astar import path_world  # noqa: E402
 from jx3auto.features.nav.grid import GridMap  # noqa: E402
 from jx3auto.features.nav.plan import block_point_ahead, next_waypoint  # noqa: E402
-from jx3auto.features.flight.coords import read_coords_robust  # noqa: E402
+from jx3auto.features.flight.coords import read_coords, read_coords_robust  # noqa: E402
 from jx3auto.features.flight.keyclient import KeyClient  # noqa: E402
 from jx3auto.features.flight.steering import deg_to_ms, turn_key_for  # noqa: E402
 from jx3auto.features.flight.targets import load as load_targets  # noqa: E402
@@ -101,20 +101,19 @@ def main() -> int:
         return grab_window(info)
 
     def coords():
-        return read_coords_robust(grab)
+        # 单次读（连续性/截断守卫在 reader 里兜着）。4 次采样一轮多花 ~0.5 秒
+        # （2026-12-21 提速：一轮 2~4 秒只走 1~2 尺，有效速度只有理论 1/4）。
+        got = read_coords(grab())
+        if got is None:
+            got = read_coords(grab())
+        return got
 
     def heading():
-        """读 3 次取中位：走路时偶尔会读到脏值（静止时是稳定的）。"""
-        values = []
-        for _ in range(3):
-            got = heading_reader.angle(grab(), max_jump=180.0)
-            if got is not None:
-                values.append(got)
-            time.sleep(0.04)
-        if not values:
+        """单次读朝向（箭头静止时很稳，3 次取中位每轮多花 ~0.3 秒）。"""
+        got = heading_reader.angle(grab(), max_jump=180.0)
+        if got is None:
             return None
-        values.sort()
-        return (values[len(values) // 2] + arrow_to_compass) % 360.0
+        return (got + arrow_to_compass) % 360.0
 
     tx, ty = float(target["x"]), float(target["y"])
     # --path：沿录好的航点走（走路路线的转向是鼠标转的，键回放复制不出来）。
@@ -187,6 +186,7 @@ def main() -> int:
         best_dh = float("inf")     # 历史最近距离
         wander = 0                 # 连续多少轮「在动但没靠近」
         no_heading = 0             # 连续多少轮读不到朝向
+        interact_fails = 0         # 连续多少次 F 交互没对上对话（防死循环）
         blocked_count = 0
         wp_index = [-1]            # 航点跟随：当前航点下标（-1=还没定，取离自己最近的那个）
         jumped_wps: set[int] = set()   # 已经跳过哪些跳跃点（避免反复跳）
@@ -237,11 +237,14 @@ def main() -> int:
                 return True
             print("    按 F 后没看到对话面板（可能误点了别的 NPC/进了过场）→ ESC 退出后继续靠近")
             keys.press("esc", 60)
-            time.sleep(0.6)
-            result, _ = _get_ocr()(grab())
-            if any(len(row) >= 2 and "系统设置" in str(row[1]) for row in (result or [])):
+            time.sleep(0.8)
+            # 把 ESC 按出来的「系统设置」关掉（最多试两次）
+            for _ in range(2):
+                result, _ = _get_ocr()(grab())
+                if not any(len(row) >= 2 and "系统设置" in str(row[1]) for row in (result or [])):
+                    break
                 keys.press("esc", 60)
-                time.sleep(0.5)
+                time.sleep(0.6)
             return False
 
         def nudge_closer() -> None:
@@ -313,6 +316,10 @@ def main() -> int:
                 if interact and not args.no_interact:
                     if press_interact():
                         return 0
+                    interact_fails += 1
+                    if interact_fails >= 3:
+                        print("    交互试了 3 次没对上对话（读条类/无对话）→ 按到达处理")
+                        return 0
                     nudge_closer()
                     continue
                 return 0
@@ -323,6 +330,10 @@ def main() -> int:
             if interact and not args.no_interact and dh <= 520.0 and f_prompt():
                 print("已进入交互范围（看到【F】提示），直接交互")
                 if press_interact():
+                    return 0
+                interact_fails += 1
+                if interact_fails >= 3:
+                    print("    交互试了 3 次没对上对话（读条类/无对话）→ 按到达处理")
                     return 0
                 nudge_closer()
                 continue
@@ -384,6 +395,10 @@ def main() -> int:
                     print("已进入交互范围（看到【F】提示）")
                     if press_interact():
                         return 0
+                    interact_fails += 1
+                    if interact_fails >= 3:
+                        print("    交互试了 3 次没对上对话（读条类/无对话）→ 按到达处理")
+                        return 0
                     continue
                 if relaxed:
                     print("     （目标格被墙占，已到旁边最近处，但还没看到【F】提示，继续靠）")
@@ -438,7 +453,7 @@ def main() -> int:
             keys.key_down("w")
             time.sleep(walk)
             keys.key_up("w")
-            time.sleep(0.25)
+            time.sleep(0.12)
 
             after = coords()
             if after is None:

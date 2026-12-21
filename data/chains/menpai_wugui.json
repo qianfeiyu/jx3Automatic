@@ -15,7 +15,7 @@
           "region": "60,180,470,620"
         }
       ],
-      "wait_s": 2
+      "wait_s": 1
     },
     {
       "route": "route_board_to_qiqi_1204-002020",
@@ -32,7 +32,7 @@
           "region": "60,180,600,700"
         }
       ],
-      "wait_s": 2
+      "wait_s": 1
     },
     {
       "route": "route_qiqi_to_wugui_1126-234338",
@@ -46,7 +46,7 @@
           "tries": 3
         }
       ],
-      "wait_s": 2
+      "wait_s": 1
     },
     {
       "route": "route_back_qiqi_v2_1125-004445",
@@ -63,7 +63,7 @@
           "region": "60,180,600,700"
         }
       ],
-      "wait_s": 2
+      "wait_s": 1
     }
   ]
 }
