@@ -265,6 +265,13 @@ def _read_coords_screen(frame):
     # （2026-12-05 实测：站在抄碑文点却被读成 719 尺外的山上）。
     if getattr(reader, "_last", None) is None:
         reader._last = _load_last_coord()
+        # 从文件恢复 _last 时也要恢复「位数基准」：否则新进程的 _last_digits=0，
+        # 截断守卫（位数变少）整条失效——15391 被 OCR 吞掉一位成 1539 会被接受，
+        # 并写回 last_coord.json，坏值就一直循环（2026-12-21 实测）。
+        if getattr(reader, "_last", None) is not None and hasattr(reader, "_last_digits"):
+            reader._last_digits = sum(
+                len(str(int(v))) for v in (reader._last.x, reader._last.y, reader._last.z)
+            )
     try:
         coord = reader.read(frame)
     except Exception:  # noqa: BLE001 - 认字失败不该打断录制
