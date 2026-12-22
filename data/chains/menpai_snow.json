@@ -37,7 +37,8 @@
     {
       "goto": "积雪-刷新点1",
       "goto_path": "qiqi_to_snow",
-      "goto_rounds": 40
+      "goto_rounds": 40,
+      "no_interact": true
     },
     {
       "clear_snow": {

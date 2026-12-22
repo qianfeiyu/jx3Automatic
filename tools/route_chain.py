@@ -285,6 +285,7 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     goto_target = str(step.get("goto", "") or "")
     goto_rounds = int(step.get("goto_rounds", 0) or 0)
     goto_path = str(step.get("goto_path", "") or "")
+    goto_no_interact = bool(step.get("no_interact", False))
     snow = step.get("clear_snow")
     walk_target = str(step.get("walk_target", "") or "")
     walk_via = str(step.get("via", "") or "")
@@ -312,6 +313,8 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
             cmd += ["--rounds", str(goto_rounds)]
         if goto_path:
             cmd += ["--path", goto_path]
+        if goto_no_interact:
+            cmd += ["--no-interact"]
         print(f"  → 走向「{goto_target}」")
         if not dry_run:
             result = subprocess.run(cmd, cwd=str(ROOT))

@@ -550,9 +550,9 @@ def trim_tail(route: dict, seconds: float) -> dict:
     # 而我们又会在收尾松键——中间那段动作就是不可控的（实测裁出过 'w' 未松）。
     leftover = held_keys(timeline)
     for key in sorted(leftover):
-        timeline.append({"dt": round(timeline_duration(timeline) + 0.01, 3), "key": key, "down": False})
+        timeline.append({"dt": round(min(end, timeline_duration(timeline) + 0.01), 3), "key": key, "down": False})
     return dict(route, timeline=timeline, track=track,
-                duration=timeline_duration(timeline), held=held_keys(timeline))
+                duration=end, held=held_keys(timeline))
 
 
 # 空中纠偏的按键时长：宁少不多

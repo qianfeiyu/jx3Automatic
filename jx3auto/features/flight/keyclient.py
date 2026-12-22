@@ -147,6 +147,10 @@ class KeyClient:
         """让提权服务在屏幕坐标处左键点击（普通进程的点击会被 UIPI 拦掉）。"""
         self._send({"action": "click", "x": int(x), "y": int(y)})
 
+    def right_click(self, x: int, y: int) -> None:
+        """右键点击（使用物品/打开菜单）。"""
+        self._send({"action": "click", "x": int(x), "y": int(y), "button": "right"})
+
     def jump(self, double: bool = False, gap_ms: int = 220, hold_ms: int = 520) -> None:
         """按住 W + 空格跳；double=True 时空中补一下空格（二段跳，能过更高的石头）。
 

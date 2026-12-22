@@ -131,9 +131,16 @@ def main() -> int:
         if len(path_waypoints) < 2:
             print("航点路径点太少")
             return 1
-        tx, ty = path_waypoints[-1]
+        # 2026-12-23：以前这里把目标 tx,ty 改成了路径终点，结果「--path qiqi_to_snow」
+        # 走向了 (17847,9792)，离真正的 积雪-刷新点1 (17637,9327) 还差 7.9 尺，
+        # 扫雪在错误地点等了 30 轮。目标点必须始终以任务坐标为准，路径只负责指路；
+        # 路径终点离目标还远时，把目标追加成最后一个航点接着走。
+        path_end = path_waypoints[-1]
+        if math.hypot(tx - path_end[0], ty - path_end[1]) > 150.0:
+            path_waypoints.append((tx, ty))
         print(f"按航点路径走「{args.path}」：{len(path_waypoints)} 个航点"
-              f" · 终点 ({tx:.0f},{ty:.0f})")
+              f" · 路径终点 ({path_end[0]:.0f},{path_end[1]:.0f})"
+              f" → 目标 ({tx:.0f},{ty:.0f})")
     from jx3auto.features.death import is_downed
 
     def load_grid() -> GridMap:
@@ -229,22 +236,24 @@ def main() -> int:
             return False
 
         def press_interact() -> bool:
-            """按 F 并确认对话真的开了；按错 NPC（进过场）就 ESC 退出，返回 False 继续靠近。"""
+            """按 F 并确认交互真的生效。
+
+            「没有对话面板但确实按对了」的情况（2026-12-22 扫雪实测）：
+              - 读条类交互（扫雪/抄碑）：按 F 后【F】提示消失，没有对话面板；
+              - 进过场：F 提示也消失、UI 隐藏。
+            只要按完【F】提示消失就说明按对了，**不再按 ESC 去「清屏」**
+            （主人 2026-12-22：扫雪时反复 ESC 清屏、在点上等半天）。
+            只有 F 提示还在（说明没进交互范围）才返回 False 让调用方继续靠近。
+            """
             keys.press(args.key, hold_ms=60)
             time.sleep(1.0)
             if dialog_open():
                 print(f"已按 {args.key}")
                 return True
-            print("    按 F 后没看到对话面板（可能误点了别的 NPC/进了过场）→ ESC 退出后继续靠近")
-            keys.press("esc", 60)
-            time.sleep(0.8)
-            # 把 ESC 按出来的「系统设置」关掉（最多试两次）
-            for _ in range(2):
-                result, _ = _get_ocr()(grab())
-                if not any(len(row) >= 2 and "系统设置" in str(row[1]) for row in (result or [])):
-                    break
-                keys.press("esc", 60)
-                time.sleep(0.6)
+            if not f_prompt():
+                print(f"已按 {args.key}（没有对话面板：读条/过场，按到达处理）")
+                return True
+            print("    按 F 后【F】提示还在（没进交互范围）→ 不按 ESC，继续靠近")
             return False
 
         def nudge_closer() -> None:

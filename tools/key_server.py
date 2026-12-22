@@ -192,10 +192,20 @@ def main() -> int:
                     cy = int(command.get("y", 0))
                     try:
                         ensure_foreground(info.hwnd, timeout_s=0.8)
-                        from jx3auto.core.input import click as _click
+                        button = str(command.get("button", "left")).lower()
+                        if button == "right":
+                            from jx3auto.core.input import right_click as _click
+                        else:
+                            from jx3auto.core.input import click as _click
 
-                        _click(cx, cy)
-                        log(f"click ({cx},{cy}) 前台={ctypes.windll.user32.GetForegroundWindow() == info.hwnd}")
+                        _click(
+                            cx,
+                            cy,
+                            hold_ms=int(command.get("hold_ms", 60)),
+                            settle_ms=int(command.get("settle_ms", 120)),
+                            restore_cursor=bool(command.get("restore", True)),
+                        )
+                        log(f"{button} click ({cx},{cy}) 前台={ctypes.windll.user32.GetForegroundWindow() == info.hwnd}")
                     except Exception as error:  # noqa: BLE001
                         log(f"click 失败: {error}")
                     continue

@@ -140,6 +140,24 @@ def click(
         mouse_move(previous[0], previous[1])
 
 
+def right_click(
+    x: int,
+    y: int,
+    hold_ms: int = 60,
+    settle_ms: int = 120,
+    restore_cursor: bool = True,
+) -> None:
+    """Right click at absolute screen coordinates."""
+    previous = cursor_position() if restore_cursor else None
+    mouse_move(x, y, settle_ms=settle_ms)
+    _send(_absolute_mouse_input(x, y, MOUSEEVENTF_RIGHTDOWN))
+    time.sleep(max(1, hold_ms) / 1000.0)
+    _send(_absolute_mouse_input(x, y, MOUSEEVENTF_RIGHTUP))
+    if previous is not None:
+        time.sleep(0.03)
+        mouse_move(previous[0], previous[1])
+
+
 def wheel(delta: int = -120, times: int = 1, gap_ms: int = 60) -> None:
     """滚轮；delta<0 向下（地图缩小 / 列表下翻）。"""
     data = ctypes.c_uint32(int(delta)).value
@@ -360,4 +378,3 @@ def post_backspace(hwnd: int, count: int, delay_ms: int = 40) -> None:
         user32.PostMessageW(hwnd, WM_KEYDOWN, VK_BACK, 1)
         if delay_ms > 0:
             time.sleep(delay_ms / 1000.0)
-

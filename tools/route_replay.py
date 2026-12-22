@@ -290,6 +290,22 @@ def main() -> int:
         last_heading_samples = list(values)
         return (values[len(values) // 2] + offset) % 360.0
 
+    def stable_heading(spread: float = 20.0) -> float | None:
+        """再读几次朝向：两次读数差太大就不信（小地图箭头偶尔会粘成别的形状）。
+
+        2026-12-22 实测：角色只偏 1~2 尺时报出 差 -52.7° / +96.1° / -170°，
+        照着转就会把航向拐歪，所以大偏角必须复核。
+        """
+        base = heading()
+        if base is None:
+            return None
+        time.sleep(0.08)
+        again = heading()
+        if again is None:
+            return None
+        delta = abs((again - base + 180.0) % 360.0 - 180.0)
+        return again if delta <= spread else None
+
     route_bearing = initial_bearing(route["track"])
     if not args.no_align:
         bearing = route_bearing
@@ -347,6 +363,12 @@ def main() -> int:
         # 只有飞行路线才做起飞检测：走路路线 4 秒只挪一两百单位，
         # 用同一套阈值会把正常走路误判成“起飞失败”（2026-12-04 任务板→柒柒 实测）。
         is_flight = route_is_flight(route["track"], timeline)
+        # 起飞检测的时刻跟着录制的第一个空格（大轻功起手）走：有的路线先走十几秒才起轻功
+        # （2026-12-22 任务板→柒柒：空格在 12.8 秒，固定 4 秒一检在 8 秒时看到“只挪了
+        # 0 单位”→ 误判起飞失败 → 退两步、转 55°、重放 → 主人看到的“方向偏了”）。
+        first_space_dt = next(
+            (ev["dt"] for ev in timeline if ev.get("key") == "space" and ev.get("down")), None)
+        takeoff_check_at = (first_space_dt + 3.0) if first_space_dt is not None else 4.0
         launch_checked = False
         takeoff_retried = False
 
@@ -360,7 +382,7 @@ def main() -> int:
             if launch_origin is None:
                 launch_origin = (current.x, current.y)
                 return None
-            if launch_checked or elapsed < 4.0 or not is_flight:
+            if launch_checked or not is_flight or elapsed < takeoff_check_at:
                 return None
             launch_checked = True
             moved_from_start = distance(current.x, current.y, launch_origin[0], launch_origin[1])
@@ -434,6 +456,25 @@ def main() -> int:
                 if now_heading is not None:
                     diff = correction_angle((current.x, current.y), now_heading,
                                             route["track"], elapsed, args.ahead)
+                    if diff is not None and abs(diff) > args.correct_tol:
+                        if abs(diff) > 40.0:
+                            # 大偏角先复核：2026-12-22 实测偏离只有 1~2 尺却报 -52.7°，
+                            # 照它转就把航向拐歪了（主人看到的“方向偏了”）。
+                            check = stable_heading()
+                            if check is None:
+                                print(f"     朝向读数不稳（差 {diff:+.1f}°）→ 跳过这次纠偏")
+                                diff = None
+                            else:
+                                delta = abs((check - now_heading + 180.0) % 360.0 - 180.0)
+                                if delta > 25.0:
+                                    print(f"     朝向读数互相矛盾（{now_heading:.0f}° vs {check:.0f}°，"
+                                          f"差 {diff:+.1f}°）→ 跳过这次纠偏")
+                                    diff = None
+                                else:
+                                    diff = correction_angle((current.x, current.y), check,
+                                                            route["track"], elapsed, args.ahead)
+                                    if diff is not None and abs(diff) <= args.correct_tol:
+                                        diff = None
                     if diff is not None and abs(diff) > args.correct_tol:
                         key = "]" if diff > 0 else "["
                         # 只补一半误差 + 冷却，避免一次转飞或连续叠加
