@@ -6,7 +6,7 @@
   "main": "lib/index.js",
   "description": "JX3 花萼楼 daily sign-in tools backed by an elevated Windows scheduled task",
   "engines": {
-    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "dsh": "^0.3.0-rc.4"
   },
   "dsh": {
     "bundle": {
