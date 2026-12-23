@@ -69,6 +69,20 @@ class KeyClient:
         except OSError:
             pass
 
+    def clear_heartbeat(self) -> None:
+        """清掉上一轮回放的「按键服务还活着」心跳文件。"""
+        try:
+            (self.path.parent / "key_play_heartbeat").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def play_heartbeat_age(self) -> float | None:
+        """回放心跳文件的年龄（秒）。文件不存在返回 None。"""
+        try:
+            return time.time() - (self.path.parent / "key_play_heartbeat").stat().st_mtime
+        except OSError:
+            return None
+
     def cancel_play(self) -> None:
         """中止正在执行的 play：写标志文件，服务端每条按键前会检查它。"""
         flag = self.path.parent / "key_cancel"

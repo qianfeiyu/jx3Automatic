@@ -25,6 +25,7 @@ from jx3auto.features.flight.align import align_bearing  # noqa: E402
 from jx3auto.features.flight.arrow_heading import MinimapHeading  # noqa: E402
 from jx3auto.features.nav.astar import path_world  # noqa: E402
 from jx3auto.features.nav.grid import GridMap  # noqa: E402
+from jx3auto.features.nav.interact import ensure_interact_target  # noqa: E402
 from jx3auto.features.nav.plan import block_point_ahead, next_waypoint  # noqa: E402
 from jx3auto.features.flight.coords import read_coords, read_coords_robust  # noqa: E402
 from jx3auto.features.flight.keyclient import KeyClient  # noqa: E402
@@ -74,12 +75,16 @@ def main() -> int:
     parser.add_argument("--fresh", action="store_true", help="忽略已学到的墙，从空地图开始")
     parser.add_argument("--jump-gap", type=int, default=220,
                         help="二段跳两下空格的间隔（毫秒，默认 220）")
+    parser.add_argument("--interact-name", default="",
+                        help="到达后按 F 前先确认右侧交互列表第一条是这个 NPC"
+                             "（默认取目标点表里的 interact_name）")
     args = parser.parse_args()
 
     target = load_targets().get("targets", {}).get(args.target)
     if not target:
         print("目标点表里没有:", args.target)
         return 1
+    interact_name = str(args.interact_name or target.get("interact_name", "") or "").strip()
     compass = json.loads((ROOT / "models" / "compass.json").read_text(encoding="utf-8"))
     world_to_compass = float(compass["offset"])
     arrow_to_compass = float(compass["arrow_offset"])
@@ -245,6 +250,14 @@ def main() -> int:
             （主人 2026-12-22：扫雪时反复 ESC 清屏、在点上等半天）。
             只有 F 提示还在（说明没进交互范围）才返回 False 让调用方继续靠近。
             """
+            if interact_name:
+                # 2026-12-23：站位稍偏时右侧交互列表第一条可能是旁边的 NPC
+                # （山木【F】），按 F 会打开他的剧情对话、UI 全隐藏。
+                # 主人：先 ESC 退出，朝目标方向走一小步，等目标跑到列表第一条再按 F。
+                # 不能写死按 D（相机朝向一变 D 就变成往左了）→ nudge_closer 按地图方位走。
+                if not ensure_interact_target(grab, keys, interact_name, toward=nudge_closer):
+                    print(f"    交互列表第一条不是「{interact_name}」→ 先不按 F")
+                    return False
             keys.press(args.key, hold_ms=60)
             time.sleep(1.0)
             if dialog_open():
@@ -396,7 +409,15 @@ def main() -> int:
             goal_cell = grid.to_cell(goal_x, goal_y)
             end_cell = grid.to_cell(path[-1][0], path[-1][1])
             relaxed = end_cell != goal_cell   # 目标格被墙占，只能到旁边
-            reachable_stop = stop_units if not relaxed else max(stop_units, grid.cell_units * 1.2)
+            if path_waypoints is None and math.hypot(
+                path[-1][0] - goal_x, path[-1][1] - goal_y
+            ) > 1.0:
+                # 网格路径的终点是格子中心，离真实目标点可能差半个格。
+                # 目标格被记成墙时 A* 更只会走到邻格中心（差一整格 ≈5 尺），
+                # 角色就停在旁边兜圈。目标坐标来自任务点/坐标表，是真值：
+                # 把真实目标点接到路径末尾，直接朝它走过去。
+                path = list(path) + [(goal_x, goal_y)]
+            reachable_stop = stop_units
 
             if dh <= reachable_stop:
                 # 距离已经够近，但按不按 F 取决于真看到交互提示——看不到就继续小步靠近
@@ -410,7 +431,7 @@ def main() -> int:
                         return 0
                     continue
                 if relaxed:
-                    print("     （目标格被墙占，已到旁边最近处，但还没看到【F】提示，继续靠）")
+                    print("     （目标格被记成墙，但已朝真实目标点靠近，还没看到【F】提示，继续靠）")
 
             # 自适应步长：远的时候一步跨远点（少停几次），近的时候收小（保精度）。
             # 原先是固定半格(2.5 尺)，每轮「走 0.5 秒→停下读坐标→再走」，

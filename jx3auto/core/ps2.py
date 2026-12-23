@@ -136,7 +136,23 @@ class Ps2Keyboard:
             if (self._lib.Inp32(0x64) & 0x02) == 0:
                 return
             time.sleep(0.001)
-        raise Ps2Unavailable("8042 输入缓冲一直忙")
+        status = int(self._lib.Inp32(0x64))
+        # 2026-12-23 实测偶发：等 0.2 秒 bit1 都不清，然后整个按键服务崩溃。
+        # 先记下原始状态、把积压的输出缓冲读掉，再宽限一次；还不行才放弃。
+        print(f"[ps2] 8042 输入缓冲忙（status=0x{status:02X}），清输出缓冲后重试", flush=True)
+        if status & 0x01:
+            try:
+                self._lib.Inp32(0x60)
+            except Exception:  # noqa: BLE001
+                pass
+        time.sleep(0.01)
+        deadline = time.perf_counter() + timeout_s
+        while time.perf_counter() < deadline:
+            if (self._lib.Inp32(0x64) & 0x02) == 0:
+                return
+            time.sleep(0.001)
+        status = int(self._lib.Inp32(0x64))
+        raise Ps2Unavailable(f"8042 输入缓冲一直忙（status=0x{status:02X}）")
 
     def _send_byte(self, byte: int) -> None:
         """把一个字节投进 8042 输出缓冲（0xD2 命令 + 0x60 数据）。"""

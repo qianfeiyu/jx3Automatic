@@ -1,0 +1,104 @@
+"""右侧交互列表选人的纯逻辑单测（2026-12-23 画符任务误交互到山木）。"""
+
+from __future__ import annotations
+
+import jx3auto.core.ocr as ocr_mod
+from jx3auto.features.nav import interact
+
+
+class FakeKeys:
+    def __init__(self):
+        self.actions = []
+
+    def key_down(self, key):
+        self.actions.append(("down", key))
+
+    def key_up(self, key):
+        self.actions.append(("up", key))
+
+    def press(self, key, hold_ms=80):
+        self.actions.append(("press", key))
+
+
+def test_clean_name_strips_f_mark():
+    assert interact.clean_name("山木【F】") == "山木"
+    assert interact.clean_name("山木[F]") == "山木"
+    assert interact.clean_name("柒柒") == "柒柒"
+
+
+def test_parse_entries_filters_and_sorts():
+    rows = [
+        ("山木【F】", (1734, 684)),
+        ("柒柒", (1713, 727)),
+        ("于睿", (1714, 770)),
+        ("化解", (1640, 655)),      # 左边界外
+        ("87.7", (1991, 657)),      # 区域外且是数字
+        ("很长很长很长很长的文字", (1714, 800)),
+    ]
+    entries = interact.parse_entries(rows)
+    assert [name for name, _ in entries] == ["山木", "柒柒", "于睿"]
+
+
+def test_f_target_prefers_f_mark(monkeypatch):
+    rows = [("柒柒", (1713, 727)), ("山木【F】", (1734, 684))]
+    monkeypatch.setattr(interact, "ocr_texts", lambda frame, region: rows)
+    assert interact.f_target(object()) == "山木"
+
+
+def test_f_target_falls_back_to_first(monkeypatch):
+    rows = [("柒柒", (1713, 727)), ("于睿", (1714, 770))]
+    monkeypatch.setattr(interact, "ocr_texts", lambda frame, region: rows)
+    assert interact.f_target(object()) == "柒柒"
+
+
+def test_ensure_target_already_first(monkeypatch):
+    rows = [("柒柒【F】", (1713, 727)), ("于睿", (1714, 770))]
+    monkeypatch.setattr(interact, "ocr_texts", lambda frame, region: rows)
+    keys = FakeKeys()
+    assert interact.ensure_interact_target(lambda: object(), keys, "柒柒") is True
+    assert keys.actions == []
+
+
+def test_ensure_target_steps_toward_then_succeeds(monkeypatch):
+    frames = [
+        [("山木【F】", (1734, 684)), ("柒柒", (1713, 727))],
+        [("柒柒【F】", (1700, 690)), ("山木", (1734, 730))],
+    ]
+    seq = iter(frames)
+
+    def ocr(frame, region):
+        return next(seq, frames[-1])
+
+    monkeypatch.setattr(interact, "ocr_texts", ocr)
+    keys = FakeKeys()
+    stepped = []
+
+    def toward():
+        stepped.append(1)
+
+    assert interact.ensure_interact_target(
+        lambda: object(), keys, "柒柒", toward=toward
+    ) is True
+    assert stepped == [1]
+    assert keys.actions == []   # 没有盲按方向键
+
+
+def test_ensure_target_without_toward_does_not_walk(monkeypatch):
+    rows = [("山木【F】", (1734, 684)), ("柒柒", (1713, 727))]
+    monkeypatch.setattr(interact, "ocr_texts", lambda frame, region: rows)
+    keys = FakeKeys()
+    assert interact.ensure_interact_target(lambda: object(), keys, "柒柒") is False
+    assert keys.actions == []
+
+
+def test_ensure_target_escapes_when_no_list(monkeypatch):
+    seq = iter([[], [], [("柒柒【F】", (1713, 727))]])
+
+    def ocr(frame, region):
+        return next(seq, [("柒柒【F】", (1713, 727))])
+
+    monkeypatch.setattr(interact, "ocr_texts", ocr)
+    monkeypatch.setattr(ocr_mod, "has_text", lambda frame, word: False)
+    keys = FakeKeys()
+    assert interact.ensure_interact_target(lambda: object(), keys, "柒柒") is True
+    assert ("press", "esc") in keys.actions

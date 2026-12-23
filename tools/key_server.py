@@ -23,11 +23,21 @@ sys.path.insert(0, str(ROOT))
 
 CMD = ROOT / "debug" / "key_cmd.jsonl"
 LOG = ROOT / "debug" / "key_server.log"
+HEARTBEAT = ROOT / "debug" / "key_play_heartbeat"
 
 
 def log(message: str) -> None:
     with LOG.open("a", encoding="utf-8") as handle:
         handle.write(f"{time.time():.3f} {message}\n")
+
+
+def _try_release(keyboard) -> None:
+    """出错兜底：尽量把可能按住的键松开（PS/2 卡死时这些也会失败，吞掉）。"""
+    for key in ("w", "a", "s", "d", "space", "shift"):
+        try:
+            keyboard.key_up(key)
+        except Exception:  # noqa: BLE001
+            break
 
 
 
@@ -69,11 +79,29 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
     cancel_path = ROOT / "debug" / "key_cancel"
     inject_path = ROOT / "debug" / "key_inject.jsonl"
     inject_offset = 0
+    heartbeat_last = 0.0
+
+    def touch_heartbeat() -> None:
+        """回放心跳：客户端据此发现按键服务已崩溃。
+
+        2026-12-23 服务在回放第 12.7 秒抛异常退出，route_replay 没任何感知，
+        继续「监督」，日志还写「按时间线跑完」。
+        """
+        nonlocal heartbeat_last
+        now = time.time()
+        if now - heartbeat_last < 0.2:
+            return
+        heartbeat_last = now
+        try:
+            HEARTBEAT.write_text(f"{now:.3f}", encoding="ascii")
+        except OSError:
+            pass
 
     def poll_injects() -> None:
         """运行中注入：客户端往 key_inject.jsonl 追加 {"key":"[","hold_ms":28}，
         服务端读到就按——事件间隙也轮询，不只是事件循环里读一次。"""
         nonlocal inject_offset
+        touch_heartbeat()
         if not allow_inject:
             return
         try:
@@ -95,6 +123,7 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
                     log(f"inject press {ikey}")
             inject_offset = len(text)
 
+    touch_heartbeat()
     for event in events:
         poll_injects()
         # 允许中途取消：客户端中止回放时写 key_cancel，否则 play 会把剩下几十秒
@@ -214,59 +243,78 @@ def main() -> int:
                     # 原子回放一条按键时间线：客户端只发一条命令，服务端按毫秒执行。
                     # 否则每个键都要 ensure_foreground + 文件轮询，双击 W 的 90ms 间隔
                     # 会被拖成几百毫秒，疾跑就触发不了。
-                    ensure_foreground(info.hwnd, timeout_s=1.5)
-                    time.sleep(0.15)
-                    released = _play_timeline(
-                        keyboard, command.get("events") or [], allow_inject=True
-                    )
-                    log(f"play done {len(command.get('events') or [])} 事件（补松 {released} 键）")
+                    try:
+                        ensure_foreground(info.hwnd, timeout_s=1.5)
+                        time.sleep(0.15)
+                        released = _play_timeline(
+                            keyboard, command.get("events") or [], allow_inject=True
+                        )
+                        log(f"play done {len(command.get('events') or [])} 事件（补松 {released} 键）")
+                    except Exception as error:  # noqa: BLE001 - 单条命令出错不能拖垮服务
+                        log(f"play 失败: {error!r}")
+                        _try_release(keyboard)
                     continue
 
                 if action == "play_range":
                     # 只回放时间线里 [from, to) 这一段，让客户端能在段与段之间纠偏。
                     # 段内仍然原子执行（双击 W 的 90ms 间隔不能被文件轮询拉长）。
-                    ensure_foreground(info.hwnd, timeout_s=1.0)
-                    time.sleep(0.05)
-                    events = command.get("events") or []
-                    seg_from = float(command.get("from", 0.0))
-                    seg_to = float(command.get("to", 1e9))
-                    _play_timeline(keyboard, events, seg_from=seg_from, seg_to=seg_to)
-                    log(f"play_range done [{seg_from:.1f},{seg_to:.1f}) {len(events)} 事件")
+                    try:
+                        ensure_foreground(info.hwnd, timeout_s=1.0)
+                        time.sleep(0.05)
+                        events = command.get("events") or []
+                        seg_from = float(command.get("from", 0.0))
+                        seg_to = float(command.get("to", 1e9))
+                        _play_timeline(keyboard, events, seg_from=seg_from, seg_to=seg_to)
+                        log(f"play_range done [{seg_from:.1f},{seg_to:.1f}) {len(events)} 事件")
+                    except Exception as error:  # noqa: BLE001
+                        log(f"play_range 失败: {error!r}")
+                        _try_release(keyboard)
                     continue
 
                 if action == "jump":
                     # 跳跃 / 二段跳：原子执行。两下空格的间隔（gap_ms）是成败关键，
                     # 分成多条指令发会引入几十毫秒抖动，二段跳就打不出来了。
-                    ensure_foreground(info.hwnd, timeout_s=1.0)
-                    double = bool(command.get("double", False))
-                    gap_ms = int(command.get("gap_ms", 220))
-                    hold_ms = int(command.get("hold_ms", 520))
-                    keyboard.key_down("w")
-                    time.sleep(0.12)
-                    keyboard.press("space", hold_ms=60)
-                    if double:
-                        time.sleep(max(0.05, gap_ms / 1000.0))
+                    try:
+                        ensure_foreground(info.hwnd, timeout_s=1.0)
+                        double = bool(command.get("double", False))
+                        gap_ms = int(command.get("gap_ms", 220))
+                        hold_ms = int(command.get("hold_ms", 520))
+                        keyboard.key_down("w")
+                        time.sleep(0.12)
                         keyboard.press("space", hold_ms=60)
-                    time.sleep(max(0.0, hold_ms / 1000.0))
-                    keyboard.key_up("w")
-                    log(f"jump done double={double} gap={gap_ms}ms hold={hold_ms}ms")
+                        if double:
+                            time.sleep(max(0.05, gap_ms / 1000.0))
+                            keyboard.press("space", hold_ms=60)
+                        time.sleep(max(0.0, hold_ms / 1000.0))
+                        keyboard.key_up("w")
+                        log(f"jump done double={double} gap={gap_ms}ms hold={hold_ms}ms")
+                    except Exception as error:  # noqa: BLE001
+                        log(f"jump 失败: {error!r}")
+                        _try_release(keyboard)
                     continue
 
                 if action == "land_vertical":
                     # 空中收尾：先松 W 退出轻功，再按一下空格——这样是垂直往下落，
                     # 而不是「松 W 转滑行、一路飘出去」（2026-11-29 就是这样冲进悬崖的）。
-                    ensure_foreground(info.hwnd, timeout_s=1.0)
-                    keyboard.key_up("w")
-                    time.sleep(0.10)
-                    keyboard.press("space", hold_ms=60)
-                    log("land_vertical done")
+                    try:
+                        ensure_foreground(info.hwnd, timeout_s=1.0)
+                        keyboard.key_up("w")
+                        time.sleep(0.10)
+                        keyboard.press("space", hold_ms=60)
+                        log("land_vertical done")
+                    except Exception as error:  # noqa: BLE001
+                        log(f"land_vertical 失败: {error!r}")
+                        _try_release(keyboard)
                     continue
 
                 if action == "release_all":
                     # 中止回放用：把所有可能按住的键都松开
-                    for key in ("w", "a", "s", "d", "space", "shift"):
-                        keyboard.key_up(key)
-                    log("release_all done")
+                    try:
+                        for key in ("w", "a", "s", "d", "space", "shift"):
+                            keyboard.key_up(key)
+                        log("release_all done")
+                    except Exception as error:  # noqa: BLE001
+                        log(f"release_all 失败: {error!r}")
                     continue
 
                 if action == "dash":
@@ -274,55 +322,67 @@ def main() -> int:
                     # 大轻功的爬升必须按段位一步步来（见 tools/flight_fly.py）：
                     # 一口气把三段空格塞完，实测只爬到 +4 米，撞山就是这么来的。
                     # 这里只负责把疾跑触发、W 按住，之后由客户端按段位补空格。
-                    ensure_foreground(info.hwnd, timeout_s=1.0)
-                    time.sleep(0.1)
-                    keyboard.press("w", hold_ms=40)
-                    time.sleep(0.09)
-                    keyboard.press("w", hold_ms=40)
-                    time.sleep(0.09)
-                    keyboard.key_down("w")
-                    log("dash done (疾跑 + 按住 W)")
+                    try:
+                        ensure_foreground(info.hwnd, timeout_s=1.0)
+                        time.sleep(0.1)
+                        keyboard.press("w", hold_ms=40)
+                        time.sleep(0.09)
+                        keyboard.press("w", hold_ms=40)
+                        time.sleep(0.09)
+                        keyboard.key_down("w")
+                        log("dash done (疾跑 + 按住 W)")
+                    except Exception as error:  # noqa: BLE001
+                        log(f"dash 失败: {error!r}")
+                        _try_release(keyboard)
                     continue
 
                 if action == "takeoff":
                     # 大轻功完整起手，照抄已验证脚本 tools/anjian_daxinggong.q 的节奏：
                     # 双击W → 纵跃 → 二三段 → Shift进二级 → 二段 → 平飞(T3)。
                     # 必须原子执行，否则每个命令的 ensure_foreground+轮询会把间隔拉长、双击废掉。
-                    ensure_foreground(info.hwnd, timeout_s=1.0)
-                    time.sleep(0.1)
-                    keyboard.press("w", hold_ms=40)
-                    time.sleep(0.09)
-                    keyboard.press("w", hold_ms=40)
-                    time.sleep(0.09)
-                    keyboard.key_down("w")   # 之后一直按住，直到 descend/客户端 key_up
-                    time.sleep(0.15)
-                    keyboard.press("space", hold_ms=40)   # 纵跃 S2
-                    time.sleep(0.24)
-                    keyboard.press("space", hold_ms=40)   # S3
-                    time.sleep(0.26)
-                    keyboard.press("space", hold_ms=40)   # S4
-                    time.sleep(0.22)
-                    # tier=2 才继续进二级到平飞（长距离）；tier=1 停在四段，自然滑翔降落
-                    if int(command.get("tier", 1)) >= 2:
-                        keyboard.press("shift", hold_ms=40)   # 进二级 T1
-                        time.sleep(0.35)
-                        keyboard.press("space", hold_ms=40)   # T2
-                        time.sleep(0.35)
-                        keyboard.press("space", hold_ms=40)   # T3 平飞
-                        log("takeoff done (平飞)")
-                    else:
-                        log("takeoff done (一级四段)")
+                    try:
+                        ensure_foreground(info.hwnd, timeout_s=1.0)
+                        time.sleep(0.1)
+                        keyboard.press("w", hold_ms=40)
+                        time.sleep(0.09)
+                        keyboard.press("w", hold_ms=40)
+                        time.sleep(0.09)
+                        keyboard.key_down("w")   # 之后一直按住，直到 descend/客户端 key_up
+                        time.sleep(0.15)
+                        keyboard.press("space", hold_ms=40)   # 纵跃 S2
+                        time.sleep(0.24)
+                        keyboard.press("space", hold_ms=40)   # S3
+                        time.sleep(0.26)
+                        keyboard.press("space", hold_ms=40)   # S4
+                        time.sleep(0.22)
+                        # tier=2 才继续进二级到平飞（长距离）；tier=1 停在四段，自然滑翔降落
+                        if int(command.get("tier", 1)) >= 2:
+                            keyboard.press("shift", hold_ms=40)   # 进二级 T1
+                            time.sleep(0.35)
+                            keyboard.press("space", hold_ms=40)   # T2
+                            time.sleep(0.35)
+                            keyboard.press("space", hold_ms=40)   # T3 平飞
+                            log("takeoff done (平飞)")
+                        else:
+                            log("takeoff done (一级四段)")
+                    except Exception as error:  # noqa: BLE001
+                        log(f"takeoff 失败: {error!r}")
+                        _try_release(keyboard)
                     continue
 
                 if action == "descend":
                     # 大轻功降落：T4 大提升 → Shift 进 T5 大幅降落 → 松 W
-                    ensure_foreground(info.hwnd, timeout_s=1.0)
-                    keyboard.press("space", hold_ms=40)   # T4
-                    time.sleep(0.5)
-                    keyboard.press("shift", hold_ms=40)   # T5 大幅降落
-                    time.sleep(0.4)
-                    keyboard.key_up("w")
-                    log("descend done")
+                    try:
+                        ensure_foreground(info.hwnd, timeout_s=1.0)
+                        keyboard.press("space", hold_ms=40)   # T4
+                        time.sleep(0.5)
+                        keyboard.press("shift", hold_ms=40)   # T5 大幅降落
+                        time.sleep(0.4)
+                        keyboard.key_up("w")
+                        log("descend done")
+                    except Exception as error:  # noqa: BLE001
+                        log(f"descend 失败: {error!r}")
+                        _try_release(keyboard)
                     continue
 
                 if action == "turn":
@@ -374,6 +434,52 @@ def main() -> int:
                         stderr=subprocess.STDOUT,
                     )
                     log(f"record start {seconds}s -> {out}")
+                    continue
+
+                if action == "ps2_probe":
+                    # 诊断用：连续敲一个无害键，记录状态寄存器读数和最长耗时，
+                    # 用来判断「8042 输入缓冲一直忙」是偶发还是会复现。
+                    ensure_foreground(info.hwnd, timeout_s=1.0)
+                    probe_count = int(command.get("count", 200))
+                    probe_gap = float(command.get("gap_ms", 2)) / 1000.0
+                    ok_count = 0
+                    fail_count = 0
+                    worst_ms = 0.0
+                    seen_status: dict[int, int] = {}
+                    raw = lib_status = None
+                    try:
+                        raw = keyboard._lib
+                    except AttributeError:
+                        raw = None
+                    for i in range(probe_count):
+                        if raw is not None:
+                            try:
+                                st = int(raw.Inp32(0x64))
+                                seen_status[st] = seen_status.get(st, 0) + 1
+                            except Exception:  # noqa: BLE001
+                                pass
+                        t0 = time.perf_counter()
+                        try:
+                            keyboard.press("shift", hold_ms=10)
+                            ok_count += 1
+                        except Exception as error:  # noqa: BLE001
+                            fail_count += 1
+                            st = -1
+                            if raw is not None:
+                                try:
+                                    st = int(raw.Inp32(0x64))
+                                except Exception:  # noqa: BLE001
+                                    pass
+                            log(f"ps2_probe fail #{i}: {error} status=0x{st:02X}")
+                            if fail_count >= 5:
+                                break
+                        spent = (time.perf_counter() - t0) * 1000.0
+                        worst_ms = max(worst_ms, spent)
+                        time.sleep(probe_gap)
+                    log(
+                        f"ps2_probe done ok={ok_count} fails={fail_count} "
+                        f"worst={worst_ms:.1f}ms status={dict(sorted(seen_status.items()))}"
+                    )
                     continue
 
                 # 每次按键前都把游戏拉回前台：用项目里的 ensure_foreground，

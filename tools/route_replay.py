@@ -337,6 +337,7 @@ def main() -> int:
     keys.release_all()
     keys.clear_cancel()      # 清掉上次中止留下的取消标志，否则这轮 play 会立刻退出
     keys.clear_inject()
+    keys.clear_heartbeat()
     time.sleep(0.3)
 
     started = time.time()
@@ -347,6 +348,7 @@ def main() -> int:
 
     if args.no_monitor:
         print("开始回放（不监控）…")
+        keys.clear_heartbeat()
         keys.play(timeline)
         time.sleep(max(0.0, route["duration"] + 0.5 - (time.time() - started)))
     elif args.segment <= 0:
@@ -355,6 +357,7 @@ def main() -> int:
         # 墙上时间，两者错位后录制里的空格会落到错误的飞行阶段——2026-11-25 差点摔死。
         print("开始回放（连续播放，只监督 + 运行中注入纠偏）…")
         keys.clear_inject()
+        keys.clear_heartbeat()
         keys.play(timeline)
         last_log = -99.0
         last_inject = -99.0
@@ -407,6 +410,7 @@ def main() -> int:
                     print("  脱困后重新对准航线朝向")
                     align_bearing(route_bearing, heading, keys, tol=5.0, rounds=6, fine=False)
                 keys.clear_inject()
+                keys.clear_heartbeat()
                 keys.play(timeline)
                 started = time.time()
                 launch_origin = None
@@ -421,6 +425,13 @@ def main() -> int:
 
         while time.time() - started < limit:
             time.sleep(MONITOR_EVERY_S)
+            heartbeat_age = keys.play_heartbeat_age()
+            if heartbeat_age is not None and heartbeat_age > 3.0:
+                aborted_reason = (
+                    f"按键服务 {heartbeat_age:.0f} 秒没有回放心跳（服务可能已崩溃/卡死）"
+                )
+                print(f"  ⚠ {aborted_reason} → 回放中止")
+                break
             current = read_coords(grab())
             if current is None:
                 continue

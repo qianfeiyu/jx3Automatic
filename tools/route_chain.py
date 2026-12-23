@@ -56,7 +56,8 @@ def load_chain(name: str) -> dict:
         snow = step.get("clear_snow")
         points = step.get("click_points") or []
         keys_list = step.get("press_keys") or []
-        if not (route or clicks or goto_target or templates or snow or points or keys_list):
+        interact = str(step.get("interact", "") or "")
+        if not (route or clicks or goto_target or templates or snow or points or keys_list or interact):
             raise ValueError(
                 f"第 {index} 步没有任何动作（route / goto / click_text / click_template 都为空）"
             )
@@ -92,6 +93,8 @@ def describe(chain: dict) -> str:
             tpl_txt += " 点坐标%s" % step["click_points"]
         if step.get("press_keys"):
             tpl_txt += " 按键%s" % step["press_keys"]
+        if step.get("interact"):
+            tpl_txt += " 对话「%s」" % step["interact"]
         lines.append(f"  {index}. {route} → {walk}{click_txt}{tpl_txt}{tail}")
     return "\n".join(lines)
 
@@ -279,6 +282,63 @@ def press_keys(keys_list: list, dry_run: bool = False) -> int:
     return 0
 
 
+def _interact_goal(name: str):
+    """找交互名对应的地图坐标（quest_targets 里 interact_name 或键名匹配）。"""
+    path = ROOT / "data" / "quest_targets.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    targets = data.get("targets") or {}
+    for _, item in targets.items():
+        if isinstance(item, dict) and str(item.get("interact_name", "") or "").strip() == name:
+            try:
+                return float(item["x"]), float(item["y"])
+            except (KeyError, TypeError, ValueError):
+                return None
+    for key, item in targets.items():
+        if name in key and isinstance(item, dict):
+            try:
+                return float(item["x"]), float(item["y"])
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
+
+
+def interact_npc(name: str, dry_run: bool = False) -> int:
+    """与指定 NPC 对话：先确认右侧交互列表第一条是它，不是就挪一小步/ESC，再按 F。
+
+    2026-12-23 实测：站在柒柒旁边时右侧列表第一条可能是「山木【F】」，
+    按 F 会打开山木的剧情过场（UI 隐藏），后面的「画灵符」就找不到了。
+    """
+    print(f"  → 与「{name}」对话（先确认交互列表第一条是它）")
+    if dry_run:
+        return 0
+    from jx3auto.core.capture import grab_window
+    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.features.flight.keyclient import KeyClient
+    from jx3auto.features.nav.interact import ensure_interact_target, make_nudge
+
+    keys = KeyClient()
+    if not keys.ping():
+        print("  ✗ 按键服务无响应")
+        return 2
+    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    ensure_foreground(info.hwnd)
+    time.sleep(0.3)
+    goal = _interact_goal(name)
+    toward = None
+    if goal is not None:
+        toward = make_nudge(lambda: grab_window(info), keys, goal[0], goal[1])
+    if not ensure_interact_target(lambda: grab_window(info), keys, name, toward=toward):
+        print(f"  ✗ 交互列表第一条不是「{name}」，不按 F")
+        return 3
+    keys.press("f", hold_ms=80)
+    time.sleep(1.0)
+    print(f"  → 已与「{name}」对话")
+    return 0
+
+
 def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     """跑一步，返回退出码。"""
     route = str(step.get("route", "") or "")
@@ -355,6 +415,12 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     keys_list = step.get("press_keys") or []
     if keys_list:
         code = press_keys(keys_list, dry_run=dry_run)
+        if code != 0:
+            return code
+
+    interact = str(step.get("interact", "") or "")
+    if interact:
+        code = interact_npc(interact, dry_run=dry_run)
         if code != 0:
             return code
 
