@@ -113,29 +113,37 @@ def main() -> int:
         cleared = got
         print(f"  当前进度 {got}/{total}")
 
-    for point in points:
-        if cleared >= args.need or done:
-            break
-        if time.time() - started > args.timeout:
-            print("  巡航超时")
-            break
-        walk_to(point)
-        deadline = time.time() + args.dwell
-        while time.time() < deadline and cleared < args.need:
-            if has_pile(grab()):
-                keys.press("f", hold_ms=80)
-                time.sleep(3.5)
-                got, total, done = progress(grab())
-                if got > cleared:
-                    print(f"    扫掉一个 → {got}/{total}")
-                    cleared = got
-                if done:
-                    break
-                deadline = max(deadline, time.time() + 2.0)
-            else:
-                time.sleep(1.2)
-        if done:
-            break
+    # 2026-12-24：以前只走一遍就退出，走到 2/3 时点 1/3/5 都没雪堆了只能停下
+    # （实测 123 秒 2/3、退出码 3），还要人工补扫。现在按超时反复巡航：
+    # 雪堆会刷新，整圈转完还没到 need 就再走一圈，直到做满或超时。
+    rounds = 0
+    while cleared < args.need and not done and time.time() - started <= args.timeout:
+        rounds += 1
+        if rounds > 1:
+            print(f"  第 {rounds} 圈巡航（还差 {args.need - cleared} 堆）")
+        for point in points:
+            if cleared >= args.need or done:
+                break
+            if time.time() - started > args.timeout:
+                print("  巡航超时")
+                break
+            walk_to(point)
+            deadline = time.time() + args.dwell
+            while time.time() < deadline and cleared < args.need:
+                if has_pile(grab()):
+                    keys.press("f", hold_ms=80)
+                    time.sleep(3.5)
+                    got, total, done = progress(grab())
+                    if got > cleared:
+                        print(f"    扫掉一个 → {got}/{total}")
+                        cleared = got
+                    if done:
+                        break
+                    deadline = max(deadline, time.time() + 2.0)
+                else:
+                    time.sleep(1.2)
+            if done:
+                break
 
     got, total, done = progress(grab())
     print(f"完成：进度 {got}/{total}{'（可交）' if done else ''}，巡航 {time.time() - started:.0f} 秒")

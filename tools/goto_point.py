@@ -105,17 +105,17 @@ def main() -> int:
     def grab():
         return grab_window(info)
 
-    def coords():
+    def coords(frame=None):
         # 单次读（连续性/截断守卫在 reader 里兜着）。4 次采样一轮多花 ~0.5 秒
         # （2026-12-21 提速：一轮 2~4 秒只走 1~2 尺，有效速度只有理论 1/4）。
-        got = read_coords(grab())
+        got = read_coords(frame if frame is not None else grab())
         if got is None:
             got = read_coords(grab())
         return got
 
-    def heading():
+    def heading(frame=None):
         """单次读朝向（箭头静止时很稳，3 次取中位每轮多花 ~0.3 秒）。"""
-        got = heading_reader.angle(grab(), max_jump=180.0)
+        got = heading_reader.angle(frame if frame is not None else grab(), max_jump=180.0)
         if got is None:
             return None
         return (got + arrow_to_compass) % 360.0
@@ -317,11 +317,14 @@ def main() -> int:
 
         while round_index < rounds and attempts < max_attempts:
             attempts += 1
-            if is_downed(grab()):
+            # 2026-12-25 提速：一轮用同一张截图读「倒地 + 坐标 + 朝向」（截图 0.23s/张），
+            # 倒地 OCR 0.56s/次 → 改为隔轮检查，正常走路省一半。
+            frame = grab()
+            if attempts % 2 == 1 and is_downed(frame):
                 keys.key_up("w")
                 print("角色倒地（重伤），先原地疗伤再来")
                 return 4
-            here = coords()
+            here = coords(frame)
             if here is None:
                 print(f"  读不到坐标，重试（第 {attempts} 次采样）")
                 time.sleep(0.1)
@@ -448,7 +451,7 @@ def main() -> int:
             dx, dy = waypoint[0] - here.x, waypoint[1] - here.y
             step_len = math.hypot(dx, dy)
             bearing = (90.0 - math.degrees(math.atan2(dy, dx))) % 360.0
-            now_heading = heading()
+            now_heading = heading(frame)
             diff = None if now_heading is None else normalize(bearing - now_heading)
             diff_txt = "?" if diff is None else f"{diff:+.0f}"
             print(

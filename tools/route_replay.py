@@ -242,12 +242,26 @@ def main() -> int:
         ensure_foreground(info.hwnd, timeout_s=0.6)
         return grab_window(info)
 
+    from jx3auto.features.flight.cutscene import skip_cutscene
+
+    def _skip_cutscene(where: str) -> bool:
+        """过场对话（UI 隐藏、底部字幕）里读不到坐标：先按 F 推进/结束。"""
+        pressed = skip_cutscene(grab, keys)
+        if pressed:
+            print(f"  {where}：检测到过场对话 → 按了 {pressed} 次 F 跳过（过场/读条中本就读不到坐标）")
+            return True
+        return False
+
+    _skip_cutscene("起点校验前")
+
     # 起点校验必须多次采样 + 多次重试：单次 OCR 有约 5% 概率读错，偶尔整轮都读歪
     # （2026-11-25 实测一次报 10768 尺、一次报 1560 尺，实际只差 2 尺）
     here = None
     gap = None
     for attempt in range(3):
         got = read_coords_robust(grab, samples=6, need=3)
+        if got is None and _skip_cutscene("读不到坐标"):
+            got = read_coords_robust(grab, samples=6, need=3)
         if got is None:
             continue
         here = got

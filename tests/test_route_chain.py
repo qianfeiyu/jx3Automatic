@@ -76,6 +76,11 @@ def test_describe_shows_steps_and_wait(chains_dir):
     assert "两步" in text and "等 11s" in text and "不走动" in text
 
 
+def test_describe_shows_wait_complete(chains_dir):
+    chain = {"name": "等完成", "steps": [{"route": "route_demo", "wait_complete": 45}]}
+    assert "等完成≤45s" in route_chain.describe(chain)
+
+
 def test_list_chains_reads_directory(chains_dir):
     (chains_dir / "a.json").write_text("{}", encoding="utf-8")
     (chains_dir / "b.json").write_text("{}", encoding="utf-8")

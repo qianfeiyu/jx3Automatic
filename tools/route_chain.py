@@ -79,9 +79,12 @@ def describe(chain: dict) -> str:
         clicks = step.get("click_text") or []
         walk = step.get("walk_target") or "（不走动）"
         wait = float(step.get("wait_s", 0) or 0)
+        wait_complete = float(step.get("wait_complete", 0) or 0)
         via = str(step.get("via", "") or "")
         via_txt = f"（走不通先绕 {via}）" if via else ""
         tail = f" 等 {wait:.0f}s{via_txt}" if wait > 0 else via_txt
+        if wait_complete > 0:
+            tail += f" 等完成≤{wait_complete:.0f}s"
         names = [c.get("text", "") if isinstance(c, dict) else str(c) for c in clicks]
         click_txt = f" 点[{'/'.join(names)}]" if names else ""
         tpls = step.get("click_template") or []
@@ -199,8 +202,10 @@ def click_templates(items: list, dry_run: bool = False) -> int:
             template = str(item.get("template", ""))
             region = str(item.get("region", "") or "")
             tries = max(1, int(item.get("tries", 3) or 3))
+            button = str(item.get("button", "left") or "left").lower()
         else:
             template, region, tries = str(item), "", 3
+            button = "left"
         code = 1
         for attempt in range(1, tries + 1):
             print(f"  → 模板点击「{template}」（第 {attempt}/{tries} 次）")
@@ -229,8 +234,12 @@ def click_templates(items: list, dry_run: bool = False) -> int:
             cx = int(match.center[0]) + offset[0]
             cy = int(match.center[1]) + offset[1]
             sx, sy = win32gui.ClientToScreen(info.hwnd, (cx, cy))
-            keys.click(sx, sy)
-            print(f"  → 找到「{template}」score={match.score:.2f} 客户区({cx}, {cy})")
+            if button == "right":
+                keys.right_click(sx, sy)
+            else:
+                keys.click(sx, sy)
+            label = "右键" if button == "right" else "左键"
+            print(f"  → 找到「{template}」score={match.score:.2f} 客户区({cx}, {cy}) {label}")
             time.sleep(0.4)
             code = 0
             break
@@ -280,6 +289,32 @@ def press_keys(keys_list: list, dry_run: bool = False) -> int:
         keys.press(key, hold_ms=80)
         time.sleep(wait)
     return 0
+
+
+def wait_quest_complete(timeout_s: float, dry_run: bool = False) -> int:
+    """等任务追踪栏出现「可交/复命」——任务真做完才往下走（替固定等待）。
+
+    2026-12-24 实测：固定 wait_s 13 秒时，抄碑读条后弹了过场对话，
+    任务其实没做完就直接飞回去了。这里按追踪栏文字判断，不够就等满再失败。
+    """
+    print(f"  → 等任务完成（最多 {timeout_s:.0f} 秒，看追踪栏「可交/复命」）")
+    if dry_run:
+        return 0
+    from jx3auto.core.capture import grab_window
+    from jx3auto.core.ocr import ocr_texts
+    from jx3auto.core.window import ensure_foreground, find_window
+
+    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    started = time.time()
+    while time.time() - started < timeout_s:
+        ensure_foreground(info.hwnd)
+        frame = grab_window(info)
+        if any("可交" in t or "复命" in t for t, _ in ocr_texts(frame, (2050, 780, 520, 210))):
+            print(f"  → 追踪栏已显示可交（等了 {time.time() - started:.1f} 秒）")
+            return 0
+        time.sleep(2.0)
+    print(f"  ✗ 等了 {timeout_s:.0f} 秒追踪栏还没显示「可交/复命」，任务可能没做完")
+    return 4
 
 
 def _interact_goal(name: str):
@@ -350,6 +385,7 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
     walk_target = str(step.get("walk_target", "") or "")
     walk_via = str(step.get("via", "") or "")
     wait_s = float(step.get("wait_s", 0) or 0)
+    wait_complete = float(step.get("wait_complete", 0) or 0)
 
     cmd = [sys.executable, str(ROOT / "tools" / "route_replay.py"),
            "--route", str(ROUTES / route)]
@@ -437,11 +473,41 @@ def run_step(index: int, step: dict, dry_run: bool = False) -> int:
             print(f"  ✗ 回放失败（退出码 {result.returncode}），链在这里停下")
             return result.returncode
 
+    if wait_complete > 0:
+        code = wait_quest_complete(wait_complete, dry_run=dry_run)
+        if code != 0:
+            return code
+
     if wait_s > 0:
         print(f"  → 等 {wait_s:.0f} 秒（进度条/对话）")
         if not dry_run:
             time.sleep(wait_s)
     return 0
+
+
+def _record_timing(chain_name: str, index: int, step: dict, elapsed: float, code: int) -> None:
+    """把每一步的用时追加到 debug/chain_timing.jsonl，方便事后复盘。"""
+    try:
+        out = ROOT / "debug" / "chain_timing.jsonl"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "chain": chain_name,
+            "step": index,
+            "elapsed_s": round(elapsed, 2),
+            "code": code,
+            "route": step.get("route", ""),
+            "walk_target": step.get("walk_target", ""),
+            "click_text": [c.get("text", "") for c in (step.get("click_text") or [])],
+            "interact": step.get("interact", ""),
+            "clear_snow": bool(step.get("clear_snow")),
+            "wait_s": step.get("wait_s", 0),
+            "wait_complete": step.get("wait_complete", 0),
+        }
+        with out.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -477,14 +543,20 @@ def main(argv: list[str] | None = None) -> int:
 
     steps = chain["steps"]
     start = max(1, min(args.start_at, len(steps)))
+    chain_started = time.monotonic()
     for index in range(start, len(steps) + 1):
         print(f"[{index}/{len(steps)}]")
+        step_started = time.monotonic()
         code = run_step(index, steps[index - 1], dry_run=args.dry_run)
+        elapsed = time.monotonic() - step_started
         if code != 0:
+            print(f"  ✗ 第 {index} 步失败（用时 {elapsed:.1f}s）")
+            _record_timing(args.chain, index, steps[index - 1], elapsed, code)
             return code
-        print(f"  ✓ 第 {index} 步完成\n")
+        print(f"  ✓ 第 {index} 步完成（用时 {elapsed:.1f}s）\n")
+        _record_timing(args.chain, index, steps[index - 1], elapsed, code)
 
-    print(f"链「{chain.get('name', args.chain)}」全部完成")
+    print(f"链「{chain.get('name', args.chain)}」全部完成（总用时 {time.monotonic() - chain_started:.1f}s）")
     return 0
 
 

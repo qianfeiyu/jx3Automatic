@@ -37,7 +37,7 @@
     {
       "route": "route_chaobeiwen_1126-235405",
       "walk_target": "抄碑文-任务点",
-      "wait_s": 13
+      "wait_complete": 45
     },
     {
       "route": "route_beiwen_back_1126-235641",

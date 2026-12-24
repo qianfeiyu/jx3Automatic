@@ -43,10 +43,11 @@
         {
           "template": "quest/zhaoqi_item",
           "region": "2050,840,520,180",
-          "tries": 3
+          "tries": 3,
+          "button": "right"
         }
       ],
-      "wait_s": 62
+      "wait_complete": 100
     },
     {
       "route": "route_yangtianchi_to_qiqi_1205-014048",
