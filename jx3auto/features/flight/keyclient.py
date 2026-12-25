@@ -76,6 +76,29 @@ class KeyClient:
         except OSError:
             pass
 
+    def clear_play_clock(self) -> None:
+        """清掉上一轮的回放起点时刻文件，免得等到旧值。"""
+        try:
+            (self.path.parent / "key_play_clock").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def play_started_epoch(self, timeout: float = 1.5) -> float | None:
+        """等服务端写出本轮回放的起点 epoch 秒（time.time() 口径）。
+
+        2026-12-25：客户端用发命令后的 time.time() 当起始时刻，服务端要
+        ensure_foreground + sleep(0.15) 才开始放 → elapsed 永远偏早 0.3~1 秒，
+        「距下次纵跃」的时机判断与回放真正结束时刻全错位。超时返回 None。
+        """
+        clock = self.path.parent / "key_play_clock"
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                return float(clock.read_text(encoding="ascii").strip())
+            except (OSError, ValueError):
+                time.sleep(0.02)
+        return None
+
     def play_heartbeat_age(self) -> float | None:
         """回放心跳文件的年龄（秒）。文件不存在返回 None。"""
         try:

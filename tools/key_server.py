@@ -75,6 +75,14 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
     返回补松的键数。
     """
     base = time.perf_counter()
+    # 回放起点时刻（epoch 秒）写给客户端：客户端一直用自己发命令前后的 time.time()
+    # 当 elapsed，可服务端要先 ensure_foreground + sleep(0.15) 才真正开始放，
+    # 两者差 0.3~1 秒 → 纠偏判断的 elapsed / 「距下次纵跃」全都错位，
+    # 而且循环会在回放真正结束前退出（2026-12-25 测到 15.7/15.9 尺落点偏差的来源之一）。
+    try:
+        (ROOT / "debug" / "key_play_clock").write_text(f"{time.time():.3f}", encoding="ascii")
+    except OSError:
+        pass
     pressed: set[str] = set()
     cancel_path = ROOT / "debug" / "key_cancel"
     inject_path = ROOT / "debug" / "key_inject.jsonl"

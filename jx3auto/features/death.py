@@ -34,7 +34,10 @@ def is_downed(frame: np.ndarray) -> bool:
     if frame is None or getattr(frame, "size", 0) == 0:
         return False
     h, w = frame.shape[:2]
-    crop = frame[int(h * 0.30) : int(h * 0.72), int(w * 0.30) : int(w * 0.72)]
+    # 只裁中下方重生面板那一块（「重伤」标题 + 疗伤/回营地按钮）。
+    # 2026-12-26：原来裁 0.30~0.72 × 0.30~0.72 全屏约 1080×570，一次 OCR 要 2 秒多，
+    # 放在回放监控循环里会把 elapsed 拖旧，导致纠偏时机算错。
+    crop = frame[int(h * 0.42) : int(h * 0.68), int(w * 0.35) : int(w * 0.65)]
     try:
         result, _ = _ocr()(crop)
     except Exception:  # noqa: BLE001 - OCR 不可用就当没死，别卡住主流程

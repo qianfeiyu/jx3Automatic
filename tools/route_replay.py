@@ -332,8 +332,22 @@ def main() -> int:
             aligned, diff, _history = align_bearing(
                 bearing, heading, keys, tol=4.0, rounds=14, fine=False
             )
+            if not aligned:
+                # 再试一轮：偶尔按键没被游戏接收（2026-12-25 喂龟去程：] 60ms 实测转 0°，
+                # 两轮沉默后放弃，带着 +12° 偏差起飞，一路偏到 61 尺）。
+                print("  对齐不到位，再试一轮…")
+                time.sleep(0.3)
+                aligned, diff, _history = align_bearing(
+                    bearing, heading, keys, tol=4.0, rounds=8, fine=False
+                )
             print(f"  对齐{'完成' if aligned else '没完全到位'}（差 {diff:+.1f}°）"
                   if diff is not None else "  对齐读数失败")
+            if not aligned and not args.align_only:
+                # 偏着起飞等于自己给自己加一个横向速度，后面纠偏追不回来。
+                print(f"  起飞前朝向还差 {diff:+.1f}° → 不起飞（重新对齐后再试）" if diff is not None
+                      else "  对齐读数失败 → 不起飞")
+                keys.release_all()
+                return 8
 
     if args.align_only:
         print("（--align-only：只对齐，不回放）")
@@ -352,6 +366,7 @@ def main() -> int:
     keys.clear_cancel()      # 清掉上次中止留下的取消标志，否则这轮 play 会立刻退出
     keys.clear_inject()
     keys.clear_heartbeat()
+    keys.clear_play_clock()
     time.sleep(0.3)
 
     started = time.time()
@@ -372,7 +387,12 @@ def main() -> int:
         print("开始回放（连续播放，只监督 + 运行中注入纠偏）…")
         keys.clear_inject()
         keys.clear_heartbeat()
+        keys.clear_play_clock()
         keys.play(timeline)
+        # 用服务端真正开始回放的时刻当 elapsed 起点（差 0.3~1 秒会打乱纠偏时机）
+        server_started = keys.play_started_epoch(timeout=2.0)
+        if server_started is not None:
+            started = server_started
         last_log = -99.0
         last_inject = -99.0
         last_death_check = -99.0
@@ -425,8 +445,10 @@ def main() -> int:
                     align_bearing(route_bearing, heading, keys, tol=5.0, rounds=6, fine=False)
                 keys.clear_inject()
                 keys.clear_heartbeat()
+                keys.clear_play_clock()
                 keys.play(timeline)
-                started = time.time()
+                retry_started = keys.play_started_epoch(timeout=2.0)
+                started = retry_started if retry_started is not None else time.time()
                 launch_origin = None
                 launch_checked = False
                 last_inject = -99.0
@@ -458,13 +480,6 @@ def main() -> int:
                 continue
             if signal == "break":
                 break
-            if elapsed - last_death_check >= 2.0:
-                last_death_check = elapsed
-                if is_downed(grab()):
-                    aborted_reason = "角色倒地（重伤），回放中止"
-                    keys.cancel_play()
-                    time.sleep(0.2)
-                    break
             if elapsed - last_log >= 4.0:
                 last_log = elapsed
                 print(f"  +{elapsed:4.0f}s 横向偏离 {gap_now / UNITS_PER_CHI:5.1f} 尺")
@@ -479,6 +494,9 @@ def main() -> int:
                     and gap_now > args.correct_at):
                 now_heading = heading()
                 if now_heading is not None:
+                    # 读朝向花了 0.3~1 秒：不能拿旧的 elapsed 去算纠偏角和「距下次纵跃」，
+                    # 否则会以为自己离下次空格还有 0.3 秒、实际已经错过了（2026-12-25 实测）。
+                    elapsed = time.time() - started
                     diff = correction_angle((current.x, current.y), now_heading,
                                             route["track"], elapsed, args.ahead)
                     if diff is not None and abs(diff) > args.correct_tol:
@@ -496,6 +514,7 @@ def main() -> int:
                                           f"差 {diff:+.1f}°）→ 跳过这次纠偏")
                                     diff = None
                                 else:
+                                    elapsed = time.time() - started
                                     diff = correction_angle((current.x, current.y), check,
                                                             route["track"], elapsed, args.ahead)
                                     if diff is not None and abs(diff) <= args.correct_tol:
@@ -504,6 +523,7 @@ def main() -> int:
                         key = "]" if diff > 0 else "["
                         # 只补一半误差 + 冷却，避免一次转飞或连续叠加
                         hold = inject_hold(diff)
+                        elapsed = time.time() - started
                         lead = _next_space_lead(timeline, elapsed)
                         # 只在「下一次录制空格前 0.6 秒内」注入：转视角后要等那次
                         # 纵跃才真正改方向（不能自己补空格，会打乱回放节奏）。
@@ -514,6 +534,16 @@ def main() -> int:
                             print(f"     注入纠偏 {key} {hold}ms（差 {diff:+.1f}°，"
                                   f"偏离 {gap_now / UNITS_PER_CHI:.0f} 尺，"
                                   f"距下次纵跃 {lead:.2f}s）")
+            # 倒地检测放最后：is_downed 一次 OCR 要 1~2 秒，放前面会把刚量的 elapsed 拖旧，
+            # 纠偏的「下一次空格」时机就全错位了（2026-12-25 喂龟去程 / 读碑回程实测）。
+            elapsed = time.time() - started
+            if elapsed - last_death_check >= 2.0:
+                last_death_check = elapsed
+                if is_downed(grab()):
+                    aborted_reason = "角色倒地（重伤），回放中止"
+                    keys.cancel_play()
+                    time.sleep(0.2)
+                    break
             # 偏离拉大时与其继续硬纠（很容易蹭到屋顶/山体摔死，2026-11-30 实测），
             # 不如就地降落：剩下的路交给地面避障走过去，慢但不会死。
             if args.land_above > 0 and gap_now > args.land_above and not early_land:
