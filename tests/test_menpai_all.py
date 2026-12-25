@@ -30,6 +30,28 @@ def test_parse_progress_ignores_subquest_counts():
     assert menpai_all.parse_progress(lines) == ""
 
 
+def test_parse_progress_treats_handin_ready_as_3_of_3():
+    lines = [
+        ("勤修不辍·纯阳【可交】", (2400, 822)),
+        ("在纯阳找柒柒交任务。", (2400, 842)),
+    ]
+    assert menpai_all.parse_progress(lines) == "3/3"
+
+
+def test_parse_progress_does_not_treat_other_quest_as_3_of_3():
+    lines = [("封石之能 · 伍", (2400, 800)), ("可交", (2400, 820))]
+    assert menpai_all.parse_progress(lines) == ""
+
+
+def test_dialog_open_recognizes_final_qinxiu_only_dialog():
+    lines = [
+        ("柒柒", (60, 170)),
+        ("叔叔，什么时候会来接柒柒回去呢？", (120, 200)),
+        ("勤修不辍·纯阳", (140, 230)),
+    ]
+    assert menpai_all.dialog_open(lines)
+
+
 def test_detect_subquest_by_keyword():
     lines = [("纯阳·若兰逝处若兰忆", (168, 225)), ("任务目标：", (121, 289))]
     item, center = menpai_all.detect_subquest(lines)

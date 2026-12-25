@@ -157,6 +157,10 @@ def parse_progress(lines) -> str:
             match = re.search(r"(\d+)\s*/\s*(\d+)", text)
             if match:
                 return f"{match.group(1)}/{match.group(2)}"
+    # 三次都交完后追踪栏不再写「门派修行 X/3」，而是「勤修不辍·纯阳【可交】/ 在纯阳找柒柒交任务」
+    joined = " ".join(text for text, _ in lines)
+    if "勤修不辍" in joined and ("可交" in joined or "交任务" in joined):
+        return "3/3"
     return ""
 
 
@@ -171,7 +175,8 @@ def detect_subquest(lines):
 
 def dialog_open(lines) -> bool:
     joined = " ".join(text for text, _ in lines)
-    return any(mark in joined for mark in ("接受任务", "交任务", "任务目标", "纯阳·"))
+    # 7 步都做完时柒柒对话里只剩「勤修不辍·纯阳」这一条，不再有「纯阳·<子任务>」
+    return any(mark in joined for mark in ("接受任务", "交任务", "任务目标", "纯阳·", "勤修不辍"))
 
 
 def click_text(log: RunLog, info, frame, text: str, region) -> bool:
