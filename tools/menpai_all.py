@@ -110,11 +110,19 @@ class RunLog:
 
 
 def run_child(log: RunLog, cmd: list) -> int:
-    """跑子进程，把它的 stdout/stderr 逐行写进日志，返回退出码。"""
-    log.log("  $ " + " ".join(str(part) for part in cmd))
+    """跑子进程，把它的 stdout/stderr 逐行写进日志，返回退出码。
+
+    2026-12-26：子进程 stdout 接管道时是块缓冲，子链 100 多秒的输出会憋成
+    一大坨、每行都盖上「退出那一刻」的时间戳（看着像卡住了）。强制 -u 让
+    每一行实时写进日志，方便随时看进度。
+    """
+    parts = [str(part) for part in cmd]
+    if parts and "python" in Path(parts[0]).name.lower() and parts[1:2] != ["-u"]:
+        parts.insert(1, "-u")
+    log.log("  $ " + " ".join(parts))
     started = time.monotonic()
     proc = subprocess.Popen(
-        [str(part) for part in cmd],
+        parts,
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

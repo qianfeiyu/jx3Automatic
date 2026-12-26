@@ -14,6 +14,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -26,7 +27,7 @@ from jx3auto.features.flight.arrow_heading import MinimapHeading  # noqa: E402
 from jx3auto.features.nav.astar import path_world  # noqa: E402
 from jx3auto.features.nav.grid import GridMap  # noqa: E402
 from jx3auto.features.nav.interact import ensure_interact_target  # noqa: E402
-from jx3auto.features.nav.plan import block_point_ahead, next_waypoint  # noqa: E402
+from jx3auto.features.nav.plan import block_point_ahead_unless_goal, next_waypoint, path_goal_index  # noqa: E402
 from jx3auto.features.flight.coords import read_coords, read_coords_robust  # noqa: E402
 from jx3auto.features.flight.keyclient import KeyClient  # noqa: E402
 from jx3auto.features.flight.steering import deg_to_ms, turn_key_for  # noqa: E402
@@ -38,6 +39,14 @@ STOP_UNITS = 190.0         # 约 3 尺，进交互范围（实测 2.2~2.7 尺按
 TURN_THRESHOLD = 15.0      # 偏差超过这个角度就先转
 MAX_WALK = 2.6             # 单次最多走这么久（远处大步提速；近处会自动收小，见 step_len）
 CLIFF_DROP = 5000.0        # 一步之内掉这么多单位（≈77 尺）就当悬崖，标记禁行
+# 读条进度文字（如「积雪 (1.25/3.00)」「参悟 0.0/60.00」）：屏幕下方中央。
+CAST_BAR_REGION = (1000, 860, 660, 220)   # x, y, w, h（全屏 2560x1351）
+CAST_BAR_RE = re.compile(r"\d+(?:\.\d+)?\s*/\s*\d+\.\d+")
+
+
+def is_cast_bar(text: str) -> bool:
+    """OCR 出来的一行是不是读条进度数字（形如 1.25/3.00、0.0/60.00）。"""
+    return bool(CAST_BAR_RE.search(text or ""))
 CLOSE_UNITS = 600.0        # 6 尺以内：不进 align 的微调循环
 ACCEPT_UNITS = 200.0       # 回合用尽时，3 尺以内才算到位（实测 3.5 尺按 F 无效）
 STALL_EPS = 120.0          # 距离变近这么多才算「有进步」——大于坐标噪声（±50），小于正常步长
@@ -194,6 +203,7 @@ def main() -> int:
         - **卡住 = 距离没明显变近**，阈值取噪声的 2~3 倍，不再和噪声同量级乱抖。
         """
         grid = load_grid()
+        goal_cell = grid.to_cell(goal_x, goal_y)
         escaped = 0
         best_dh = float("inf")     # 历史最近距离
         wander = 0                 # 连续多少轮「在动但没靠近」
@@ -240,6 +250,21 @@ def main() -> int:
                     return True
             return False
 
+        def casting() -> bool:
+            """屏幕下方中央有没有读条进度（形如「积雪 (1.25/3.00)」「参悟 0.0/60.00」）。
+
+            2026-12-26 实跑读碑：按 F 后【F】提示还在，press_interact 以为没进交互
+            范围又让角色转向/前进，把读条打断（两次，第三次才成）。读条时进度条
+            一定在，认出它就当作交互已生效，原地等，不再动。
+            """
+            x, y, w, h = CAST_BAR_REGION
+            crop = grab()[y : y + h, x : x + w]
+            result, _ = _get_ocr()(crop)
+            for row in result or []:
+                if len(row) >= 2 and is_cast_bar(str(row[1])):
+                    return True
+            return False
+
         def press_interact() -> bool:
             """按 F 并确认交互真的生效。
 
@@ -248,7 +273,9 @@ def main() -> int:
               - 进过场：F 提示也消失、UI 隐藏。
             只要按完【F】提示消失就说明按对了，**不再按 ESC 去「清屏」**
             （主人 2026-12-22：扫雪时反复 ESC 清屏、在点上等半天）。
-            只有 F 提示还在（说明没进交互范围）才返回 False 让调用方继续靠近。
+            2026-12-26：有些读条（读碑）F 提示还在——必须认出下方的读条进度条，
+            当作交互已生效并原地等，不能再转向/前进把读条打断。
+            只有 F 提示还在且没有读条（说明没进交互范围）才返回 False 让调用方继续靠近。
             """
             if interact_name:
                 # 2026-12-23：站位稍偏时右侧交互列表第一条可能是旁边的 NPC
@@ -259,9 +286,23 @@ def main() -> int:
                     print(f"    交互列表第一条不是「{interact_name}」→ 先不按 F")
                     return False
             keys.press(args.key, hold_ms=60)
-            time.sleep(1.0)
+            time.sleep(0.8)
             if dialog_open():
                 print(f"已按 {args.key}")
+                return True
+            if casting():
+                print(f"已按 {args.key}（读条中）→ 原地等读条，不再移动")
+                return True
+            if not f_prompt():
+                print(f"已按 {args.key}（没有对话面板：读条/过场，按到达处理）")
+                return True
+            # 读条进度可能晚半拍出来：再等一会儿看一眼，别急着把人挪走打断读条
+            time.sleep(0.6)
+            if dialog_open():
+                print(f"已按 {args.key}")
+                return True
+            if casting():
+                print(f"已按 {args.key}（读条中）→ 原地等读条，不再移动")
                 return True
             if not f_prompt():
                 print(f"已按 {args.key}（没有对话面板：读条/过场，按到达处理）")
@@ -310,25 +351,81 @@ def main() -> int:
         def mark_wall_ahead(here, waypoint) -> None:
             """把正前方那一格标成墙，下一轮 A* 自己绕。"""
             nonlocal blocked_count
-            cell = block_point_ahead(grid, (here.x, here.y), waypoint)
+            cell = block_point_ahead_unless_goal(grid, (here.x, here.y), waypoint, (goal_x, goal_y))
+            if cell is None:
+                print("     前方就是目标格 → 不标墙（目标点不会是墙）")
+                return
             save_grid(grid)      # 学到就存，别等走完
             blocked_count += 1
             print(f"     撞住了 → 标记墙 {cell}（累计 {blocked_count} 格）")
+
+        pending = None   # 上一轮走完后的结果，留到下一轮这帧坐标上判定（省一次抓屏+OCR）
 
         while round_index < rounds and attempts < max_attempts:
             attempts += 1
             # 2026-12-25 提速：一轮用同一张截图读「倒地 + 坐标 + 朝向」（截图 0.23s/张），
             # 倒地 OCR 0.56s/次 → 改为隔轮检查，正常走路省一半。
+            # 2026-12-26 再提速：倒地 OCR 一次 0.6~2s → 改为每 4 轮检查一次；
+            # 走完不再单独抓屏读坐标判定，复用下一轮开头这帧。
             frame = grab()
-            if attempts % 2 == 1 and is_downed(frame):
-                keys.key_up("w")
-                print("角色倒地（重伤），先原地疗伤再来")
-                return 4
             here = coords(frame)
             if here is None:
                 print(f"  读不到坐标，重试（第 {attempts} 次采样）")
                 time.sleep(0.1)
                 continue
+
+            # 上一轮走完的结果（悬崖/撞住/原地打转）在拿到新坐标后立刻判定
+            if pending is not None:
+                prev, wp_prev, step_prev, dh_prev = pending
+                pending = None
+                moved = math.hypot(here.x - prev.x, here.y - prev.y)
+                wp_after = math.hypot(wp_prev[0] - here.x, wp_prev[1] - here.y)
+                dh_after = math.hypot(goal_x - here.x, goal_y - here.y)
+
+                # 悬崖：一步之内掉太多，说明刚才是在往下跳崖，标记危险格并退回来
+                if here.z < prev.z - CLIFF_DROP:
+                    drop = prev.z - here.z
+                    cell = grid.mark_hazard(here.x, here.y)
+                    save_grid(grid)
+                    print(f"     ⚠ 脚下掉了 {drop:.0f} 单位（≈{drop / UNITS_PER_CHI:.0f} 尺）→ 标记危险格 {cell}，退回来")
+                    keys.key_down("s"); time.sleep(0.7); keys.key_up("s")
+                    continue
+
+                if moved < 12:
+                    # 真没动 = 撞正前方了
+                    mark_wall_ahead(prev, wp_prev)
+                    escaped += 1
+                    escape(escaped % 5)
+                    time.sleep(0.3)
+                    if blocked_count > 80:
+                        print("  标记的墙太多，地形可能过于复杂，先停下")
+                        return 3
+                    continue
+
+                # 动了但没更近：连续三轮才算「前面有东西挡着」，按撞住处理。
+                # 2026-12-26：以前只按「离目标更近了」算进度，绕路（A* 绕开已知墙）时
+                # 离目标可能几轮都不变近甚至变远，就被当成撞住、再把绕行方向前方标成墙，
+                # 越标越绕。现在还要看「朝当前航点是否真的在靠近」，才算有进度。
+                if dh_after < dh_prev - STALL_EPS or wp_after < step_prev - STALL_EPS / 2:
+                    wander = 0
+                else:
+                    wander += 1
+                    print(f"     没靠近但在动（{wander}/3，可能在绕路或朝向偏）")
+                    if wander >= 3:
+                        print("     连续三轮没靠近 → 按撞住处理")
+                        mark_wall_ahead(prev, wp_prev)
+                        escaped += 1
+                        escape(escaped % 5)
+                        wander = 0
+                        time.sleep(0.3)
+                        if blocked_count > 80:
+                            print("  标记的墙太多，地形可能过于复杂，先停下")
+                            return 3
+
+            if attempts % 4 == 1 and is_downed(frame):
+                keys.key_up("w")
+                print("角色倒地（重伤），先原地疗伤再来")
+                return 4
             round_index += 1
             dh = math.hypot(goal_x - here.x, goal_y - here.y)
 
@@ -403,13 +500,25 @@ def main() -> int:
                     do_jump(double=False)
                     jumped_wps.add(wp_index[0])
                     time.sleep(0.3)
-                path = [(here.x, here.y), path_waypoints[wp_index[0]]]
+                # 2026-12-26 提速：以前每轮只瞄当前这一个航点（间距 ~310 单位，走 1 秒就停），
+                # 现在一口气瞄前方 step_units 内最远的航点（不跨未跳过的跳跃点、不抄近路），
+                # 少停几次，也少一次转向/对齐的开销。
+                if dh > 1300.0:
+                    path_step = 800.0
+                elif dh > 400.0:
+                    path_step = 450.0
+                else:
+                    path_step = 190.0
+                goal_index = path_goal_index(
+                    path_waypoints, wp_index[0], (here.x, here.y), path_step,
+                    corner_tol=120.0, jumps=path_jumps, jumped=jumped_wps,
+                )
+                path = [(here.x, here.y), path_waypoints[goal_index]]
             else:
                 path = path_world(grid, (here.x, here.y), (goal_x, goal_y))
             if path is None:
                 print(f"  已知区域内走不通（已标 {blocked_count} 格墙）")
                 return 3
-            goal_cell = grid.to_cell(goal_x, goal_y)
             end_cell = grid.to_cell(path[-1][0], path[-1][1])
             relaxed = end_cell != goal_cell   # 目标格被墙占，只能到旁边
             if path_waypoints is None and math.hypot(
@@ -440,7 +549,7 @@ def main() -> int:
             # 原先是固定半格(2.5 尺)，每轮「走 0.5 秒→停下读坐标→再走」，
             # 光读坐标的停顿就吃掉一半时间（实测有效速度只有真实步速的 40%）。
             if path_waypoints is not None:
-                step_units = 520.0 if dh > 1300.0 else (330.0 if dh > 400.0 else 170.0)
+                step_units = path_step
             else:
                 step_units = grid.cell_units * (1.6 if dh > 1300.0 else (1.0 if dh > 400.0 else 0.5))
             waypoint = next_waypoint(path, (here.x, here.y), step_units)
@@ -486,50 +595,8 @@ def main() -> int:
             keys.key_down("w")
             time.sleep(walk)
             keys.key_up("w")
-            time.sleep(0.12)
-
-            after = coords()
-            if after is None:
-                continue
-            moved = math.hypot(after.x - here.x, after.y - here.y)
-            dh_after = math.hypot(goal_x - after.x, goal_y - after.y)
-
-            # 悬崖：一步之内掉太多，说明刚才是在往下跳崖，标记危险格并退回来
-            if after.z < here.z - CLIFF_DROP:
-                drop = here.z - after.z
-                cell = grid.mark_hazard(after.x, after.y)
-                save_grid(grid)
-                print(f"     ⚠ 脚下掉了 {drop:.0f} 单位（≈{drop / UNITS_PER_CHI:.0f} 尺）→ 标记危险格 {cell}，退回来")
-                keys.key_down("s"); time.sleep(0.7); keys.key_up("s")
-                continue
-
-            if moved < 12:
-                # 真没动 = 撞正前方了
-                mark_wall_ahead(here, waypoint)
-                escaped += 1
-                escape(escaped % 5)
-                time.sleep(0.3)
-                if blocked_count > 80:
-                    print("  标记的墙太多，地形可能过于复杂，先停下")
-                    return 3
-                continue
-
-            # 动了但没更近：连续三轮才算「前面有东西挡着」，按撞住处理
-            if dh_after < dh - STALL_EPS:
-                wander = 0
-            else:
-                wander += 1
-                print(f"     没靠近但在动（{wander}/3，可能在绕路或朝向偏）")
-                if wander >= 3:
-                    print("     连续三轮没靠近 → 按撞住处理")
-                    mark_wall_ahead(here, waypoint)
-                    escaped += 1
-                    escape(escaped % 5)
-                    wander = 0
-                    time.sleep(0.3)
-                    if blocked_count > 80:
-                        print("  标记的墙太多，地形可能过于复杂，先停下")
-                        return 3
+            time.sleep(0.08)
+            pending = (here, waypoint, step_len, dh)
 
         # 轮次用尽：已经足够近才算到达（按 F 前仍要看到【F】提示）
         if best_dh <= max(stop_units * 1.6, grid.cell_units, ACCEPT_UNITS):

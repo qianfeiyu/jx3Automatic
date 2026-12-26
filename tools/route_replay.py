@@ -525,15 +525,21 @@ def main() -> int:
                         hold = inject_hold(diff)
                         elapsed = time.time() - started
                         lead = _next_space_lead(timeline, elapsed)
-                        # 只在「下一次录制空格前 0.6 秒内」注入：转视角后要等那次
-                        # 纵跃才真正改方向（不能自己补空格，会打乱回放节奏）。
-                        ready = lead is not None and lead <= 0.6
+                        # 转视角后要等那次纵跃才真正改方向（不能自己补空格，会打乱节奏）。
+                        # 2026-12-26：窗口从 0.6s 放宽到 1.6s——监控一轮（抓屏+坐标+朝向）
+                        # 要 0.5~1.2s，常常错过 0.6s 窄窗口；还有最后那次空格之后的纯滑翔段
+                        # 没有「下一次纵跃」了（读碑回程 7.75s 滑翔全程 0 次注入），也允许注入。
+                        if lead is None:
+                            ready = True
+                        else:
+                            ready = lead <= 1.6
                         if ready and elapsed - last_inject >= args.inject_cooldown:
                             last_inject = elapsed
                             keys.inject(key, hold)
+                            lead_txt = "纯滑翔" if lead is None else f"{lead:.2f}s"
                             print(f"     注入纠偏 {key} {hold}ms（差 {diff:+.1f}°，"
                                   f"偏离 {gap_now / UNITS_PER_CHI:.0f} 尺，"
-                                  f"距下次纵跃 {lead:.2f}s）")
+                                  f"距下次纵跃 {lead_txt}）")
             # 倒地检测放最后：is_downed 一次 OCR 要 1~2 秒，放前面会把刚量的 elapsed 拖旧，
             # 纠偏的「下一次空格」时机就全错位了（2026-12-25 喂龟去程 / 读碑回程实测）。
             elapsed = time.time() - started
