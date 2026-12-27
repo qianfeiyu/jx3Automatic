@@ -26,6 +26,10 @@ INTERACT_REGION = (1680, 620, 300, 270)
 # 「山木【F】」里的【F】/「山木[F]」
 _F_MARK = re.compile(r"[【\[]\s*[Ff]\s*[】\]]")
 
+# OCR 会把周围面板的标题也框进来读成条目（2026-12-28 实测读到
+# 「目标/焦点列表」「毛目标/焦点列表」）。这些不是交互项，直接排除。
+_NOISE_WORDS = ("目标", "焦点", "列表", "统计", "伤害", "面板")
+
 # ESC 弹出系统菜单时的特征文字（误触了要再 ESC 关掉）
 SYSTEM_MENU_TEXTS = ("系统设置", "退出游戏", "返回角色")
 
@@ -35,6 +39,27 @@ _ROOT = Path(__file__).resolve().parents[3]
 def clean_name(text: str) -> str:
     """「山木【F】」→「山木」。"""
     return _F_MARK.sub("", str(text)).strip()
+
+
+def _squash(name: str) -> str:
+    """把连续重复的字压成一个：「柒柒」→「柒」。"""
+    return re.sub(r"(.)\1+", r"\1", str(name))
+
+
+def names_match(expected: str, got: str | None) -> bool:
+    """OCR 会吞字：目标「柒柒」读成「柒」也要认。
+
+    2026-12-28 实测：交互列表第一条一直读成「柒」（少读一个字），
+    精确比对永远不等 → 在柒柒旁边挪了 12 次小步都没按 F。
+    规则：完全相等、包含关系（吞字/多字）、或重复字压平后相等。
+    """
+    if not got:
+        return False
+    if got == expected:
+        return True
+    if expected and (got in expected or expected in got):
+        return True
+    return _squash(got) == _squash(expected)
 
 
 def _in_region(center: tuple[int, int]) -> bool:
@@ -51,6 +76,8 @@ def parse_entries(rows: list) -> list[tuple[str, tuple[int, int]]]:
             continue
         name = clean_name(text)
         if not name or len(name) > 8 or any(ch.isdigit() for ch in name):
+            continue
+        if any(word in name for word in _NOISE_WORDS):
             continue
         out.append((name, center))
     out.sort(key=lambda item: item[1][1])
@@ -132,7 +159,7 @@ def ensure_interact_target(
     for attempt in range(1, tries + 1):
         frame = frame_fn()
         target = f_target(frame)
-        if target == name:
+        if names_match(name, target):
             return True
         rows = parse_entries(ocr_texts(frame, INTERACT_REGION))
         if rows or target:

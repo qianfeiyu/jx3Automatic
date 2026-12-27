@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 DEFAULT_POINTS = ["积雪-刷新点1", "积雪-刷新点3", "积雪-刷新点5"]
-TRACKER_REGION = (2050, 780, 520, 210)
+TRACKER_REGION = (2050, 780, 520, 340)
 PILE_REGION = (600, 280, 1500, 560)
 
 

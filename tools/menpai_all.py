@@ -32,7 +32,8 @@ for _path in (ROOT, ROOT / "tools"):
         sys.path.insert(0, str(_path))
 
 DIALOG_REGION = (20, 80, 760, 720)
-TRACKER_REGION = (2050, 780, 520, 210)
+TRACKER_REGION = (2050, 780, 520, 340)
+_ANGLE_NAMEPLATE = re.compile(r"<[^<>]*>")
 ROUTE_CHAIN = ROOT / "tools" / "route_chain.py"
 KEY_SERVER_CTL = ROOT / "tools" / "keyserver_ctl.py"
 
@@ -182,7 +183,10 @@ def detect_subquest(lines):
 
 
 def dialog_open(lines) -> bool:
-    joined = " ".join(text for text, _ in lines)
+    # 2026-12-28 实测：世界里的 NPC 名牌「<纯阳·守卫>」划过左上区域，
+    # 其中的「纯阳·」会把 dialog_open 骗成 True → 不按 F 就去点「勤修不辍」→ 失败。
+    # 名牌带尖括号，去掉尖括号里的内容再认特征文字。
+    joined = " ".join(_ANGLE_NAMEPLATE.sub("", str(text)) for text, _ in lines)
     # 7 步都做完时柒柒对话里只剩「勤修不辍·纯阳」这一条，不再有「纯阳·<子任务>」
     return any(mark in joined for mark in ("接受任务", "交任务", "任务目标", "纯阳·", "勤修不辍"))
 

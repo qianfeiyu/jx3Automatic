@@ -244,7 +244,8 @@ def main() -> int:
             for row in result or []:
                 if len(row) < 2:
                     continue
-                text = str(row[1])
+                # 2026-12-28：NPC 名牌「<纯阳·守卫>」里的「纯阳·」会误判成对话已开
+                text = re.sub(r"<[^<>]*>", "", str(row[1]))
                 if ("纯阳·" in text or "勤修不辍" in text or "活动任务" in text
                         or "接受任务" in text or "交任务" in text or "画灵符" in text):
                     return True

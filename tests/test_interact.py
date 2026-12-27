@@ -26,11 +26,22 @@ def test_clean_name_strips_f_mark():
     assert interact.clean_name("柒柒") == "柒柒"
 
 
+def test_names_match_tolerates_ocr_dropped_char():
+    assert interact.names_match("柒柒", "柒柒")
+    assert interact.names_match("柒柒", "柒")          # 2026-12-28 实测只读出一个柒
+    assert interact.names_match("柒柒", "柒柒柒")
+    assert not interact.names_match("柒柒", "山木")
+    assert not interact.names_match("柒柒", None)
+    assert not interact.names_match("柒柒", "")
+
+
 def test_parse_entries_filters_and_sorts():
     rows = [
         ("山木【F】", (1734, 684)),
         ("柒柒", (1713, 727)),
         ("于睿", (1714, 770)),
+        ("目标/焦点列表", (1770, 700)),   # 界面标题，不是交互项
+        ("毛目标/焦点列表", (1770, 690)),
         ("化解", (1640, 655)),      # 左边界外
         ("87.7", (1991, 657)),      # 区域外且是数字
         ("很长很长很长很长的文字", (1714, 800)),
@@ -53,6 +64,14 @@ def test_f_target_falls_back_to_first(monkeypatch):
 
 def test_ensure_target_already_first(monkeypatch):
     rows = [("柒柒【F】", (1713, 727)), ("于睿", (1714, 770))]
+    monkeypatch.setattr(interact, "ocr_texts", lambda frame, region: rows)
+    keys = FakeKeys()
+    assert interact.ensure_interact_target(lambda: object(), keys, "柒柒") is True
+    assert keys.actions == []
+
+
+def test_ensure_target_accepts_dropped_char_ocr(monkeypatch):
+    rows = [("柒【F】", (1713, 727)), ("于睿", (1714, 770))]
     monkeypatch.setattr(interact, "ocr_texts", lambda frame, region: rows)
     keys = FakeKeys()
     assert interact.ensure_interact_target(lambda: object(), keys, "柒柒") is True

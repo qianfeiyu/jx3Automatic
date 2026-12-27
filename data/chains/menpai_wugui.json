@@ -42,7 +42,7 @@
       "click_template": [
         {
           "template": "quest/feed_item",
-          "region": "2150,860,400,180",
+          "region": "2000,780,560,340",
           "tries": 3
         }
       ],

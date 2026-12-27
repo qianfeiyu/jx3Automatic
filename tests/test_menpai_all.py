@@ -52,6 +52,16 @@ def test_dialog_open_recognizes_final_qinxiu_only_dialog():
     assert menpai_all.dialog_open(lines)
 
 
+def test_dialog_open_ignores_npc_nameplate():
+    # 2026-12-28：场景里的「<纯阳·守卫>」名牌被划进对话区域，误判对话已开
+    lines = [
+        ("清虚弟子", (456, 267)),
+        ("<纯阳·守卫>", (456, 290)),
+        ("64201/64201", (234, 90)),
+    ]
+    assert not menpai_all.dialog_open(lines)
+
+
 def test_detect_subquest_by_keyword():
     lines = [("纯阳·若兰逝处若兰忆", (168, 225)), ("任务目标：", (121, 289))]
     item, center = menpai_all.detect_subquest(lines)

@@ -309,7 +309,7 @@ def wait_quest_complete(timeout_s: float, dry_run: bool = False) -> int:
     while time.time() - started < timeout_s:
         ensure_foreground(info.hwnd)
         frame = grab_window(info)
-        if any("可交" in t or "复命" in t for t, _ in ocr_texts(frame, (2050, 780, 520, 210))):
+        if any("可交" in t or "复命" in t for t, _ in ocr_texts(frame, (2050, 780, 520, 340))):
             print(f"  → 追踪栏已显示可交（等了 {time.time() - started:.1f} 秒）")
             return 0
         time.sleep(2.0)
