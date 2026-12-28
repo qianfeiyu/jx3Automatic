@@ -35,11 +35,11 @@ def main() -> int:
     from rapidocr_onnxruntime import RapidOCR
 
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
     from jx3auto.features.flight.coords import read_coords
     from jx3auto.features.flight.keyclient import KeyClient
 
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     ensure_foreground(info.hwnd)
     keys = KeyClient()
     if not keys.ping():

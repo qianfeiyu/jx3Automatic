@@ -162,6 +162,23 @@ def find_window(
     return candidates[0][1]
 
 
+GAME_PROCESS_NAMES = ("JX3ClientX64.exe", "JX3Client.exe")
+GAME_TITLE_HINTS = ("剑网3", "剑侠情缘", "JX3Client")
+
+
+def find_game_window() -> WindowInfo:
+    """找游戏窗口：优先按进程名匹配，避免抓到标题里带「剑网3」的浏览器/播放器。
+
+    2026-12-28：按键服务启动时浏览器正打开一个标题含「剑网3」的 B 站页面，
+    find_window(title_contains=...) 选中了浏览器窗口，之后所有按键都发给了
+    浏览器（日志里 press 全为 前台=False），角色在原地乱转。
+    """
+    return find_window(
+        title_contains=list(GAME_TITLE_HINTS),
+        process_names=list(GAME_PROCESS_NAMES),
+    )
+
+
 def dwm_frame(hwnd: int) -> tuple[int, int, int, int] | None:
     """Physical window frame (DWM extended bounds), unaffected by DPI virtualization."""
     rect = wintypes.RECT()

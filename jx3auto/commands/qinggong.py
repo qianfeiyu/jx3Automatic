@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from jx3auto.core.ps2 import Ps2Keyboard, Ps2Unavailable
-from jx3auto.core.window import ensure_foreground, find_window
+from jx3auto.core.window import ensure_foreground, find_game_window
 from jx3auto.features.qinggong import task
 
 
@@ -26,7 +26,7 @@ def register(subparsers: argparse._SubParsersAction, root: Path) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     if info is None:
         print("没找到游戏窗口")
         return 2

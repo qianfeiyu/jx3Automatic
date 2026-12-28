@@ -52,11 +52,11 @@ def run(args, root: Path) -> int:
 
     if args.coords:
         from jx3auto.core.capture import grab_window
-        from jx3auto.core.window import find_window
+        from jx3auto.core.window import find_game_window
         from jx3auto.features.flight.coords import read_coords
 
         try:
-            info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+            info = find_game_window()
         except Exception as error:  # noqa: BLE001
             print(f"没找到游戏窗口：{str(error).splitlines()[0]}")
             return 2
@@ -88,7 +88,7 @@ def run(args, root: Path) -> int:
 # --- 采集 -----------------------------------------------------------------
 def _record(args, root: Path) -> int:
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import find_window
+    from jx3auto.core.window import find_game_window
     from jx3auto.features.flight.coords import read_coords
     from jx3auto.features.flight.keys import KeySource
     from jx3auto.features.flight.recorder import FlightRecorder
@@ -98,7 +98,7 @@ def _record(args, root: Path) -> int:
     strip_height = int(cfg.get("strip_height") or 200)
 
     try:
-        info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+        info = find_game_window()
     except Exception as error:  # noqa: BLE001 - 没开游戏是最常见的失败
         reason = str(error).splitlines()[0] if str(error) else "未找到"
         print(f"没找到游戏窗口（{reason}）：先把游戏开到 2560×1351 全屏")

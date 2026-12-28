@@ -145,9 +145,9 @@ def run_child(log: RunLog, cmd: list) -> int:
 def grab():
     """抓当前游戏客户区帧；返回 (窗口信息, frame)。"""
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
 
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     ensure_foreground(info.hwnd)
     time.sleep(0.15)
     return info, grab_window(info)

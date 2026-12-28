@@ -5,11 +5,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from jx3auto.core.capture import grab_window
 from jx3auto.core.interception_mouse import InterceptionMouse
 from jx3auto.core.ps2 import Ps2Keyboard
-from jx3auto.core.window import ensure_foreground, find_window
+from jx3auto.core.window import ensure_foreground, find_game_window
 from jx3auto.features.nav import task
 
 def main():
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     if info is None:
         print("no window"); return 2
     ensure_foreground(info.hwnd); time.sleep(0.3)

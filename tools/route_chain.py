@@ -146,10 +146,10 @@ def click_texts(texts: list, dry_run: bool = False) -> int:
         import win32gui
 
         from jx3auto.core.capture import grab_window
-        from jx3auto.core.window import ensure_foreground, find_window
+        from jx3auto.core.window import ensure_foreground, find_game_window
         from jx3auto.features.flight.keyclient import KeyClient
 
-        info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+        info = find_game_window()
         keys = KeyClient()
 
     for item in texts:
@@ -191,10 +191,10 @@ def click_templates(items: list, dry_run: bool = False) -> int:
         from jx3auto.core.capture import grab_window
         from jx3auto.core.run import resolve_template
         from jx3auto.core.vision import best_match, load_template
-        from jx3auto.core.window import ensure_foreground, find_window
+        from jx3auto.core.window import ensure_foreground, find_game_window
         from jx3auto.features.flight.keyclient import KeyClient
 
-        info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+        info = find_game_window()
         keys = KeyClient()
 
     for item in items:
@@ -302,9 +302,9 @@ def wait_quest_complete(timeout_s: float, dry_run: bool = False) -> int:
         return 0
     from jx3auto.core.capture import grab_window
     from jx3auto.core.ocr import ocr_texts
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
 
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     started = time.time()
     while time.time() - started < timeout_s:
         ensure_foreground(info.hwnd)
@@ -350,7 +350,7 @@ def interact_npc(name: str, dry_run: bool = False) -> int:
     if dry_run:
         return 0
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
     from jx3auto.features.flight.keyclient import KeyClient
     from jx3auto.features.nav.interact import ensure_interact_target, make_nudge
 
@@ -358,7 +358,7 @@ def interact_npc(name: str, dry_run: bool = False) -> int:
     if not keys.ping():
         print("  ✗ 按键服务无响应")
         return 2
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     ensure_foreground(info.hwnd)
     time.sleep(0.3)
     goal = _interact_goal(name)

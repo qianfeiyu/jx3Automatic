@@ -13,12 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jx3auto.core.capture import grab_window, save_image
 from jx3auto.core.ps2 import Ps2Keyboard
-from jx3auto.core.window import ensure_foreground, find_window
+from jx3auto.core.window import ensure_foreground, find_game_window
 from jx3auto.features.qinggong import task
 
 
 def main() -> int:
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     if info is None:
         print("没找到游戏窗口")
         return 2

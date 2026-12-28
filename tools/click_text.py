@@ -36,10 +36,10 @@ def main() -> int:
     import win32gui
 
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
     from jx3auto.features.flight.keyclient import KeyClient
 
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     ensure_foreground(info.hwnd)
     time.sleep(0.3)
     if args.wait > 0:

@@ -13,13 +13,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jx3auto.core.interception_mouse import InterceptionMouse
-from jx3auto.core.window import ensure_foreground, find_window
+from jx3auto.core.window import ensure_foreground, find_game_window
 
 
 def main() -> int:
     dx = int(sys.argv[1]) if len(sys.argv) > 1 else -1600
     dy = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     if info is None:
         print("没找到游戏窗口")
         return 2

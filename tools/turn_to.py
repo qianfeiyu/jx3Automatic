@@ -28,8 +28,8 @@ def main() -> int:
     offset = float(json.loads((ROOT / "models" / "compass.json").read_text(encoding="utf-8"))["arrow_offset"])
     os.environ.setdefault("JX3_CAPTURE_METHOD", "screen")
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import find_window
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    from jx3auto.core.window import find_game_window
+    info = find_game_window()
     keys = KeyClient()
     if not keys.ping():
         print("按键服务无响应")

@@ -180,13 +180,13 @@ def live(table: dict, *, dry_run: bool = True, seconds: float = 60.0, fps: float
     import os
 
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import find_window
+    from jx3auto.core.window import find_game_window
     from jx3auto.features.flight.stage import StageReader
 
     os.environ.setdefault("JX3_CAPTURE_METHOD", "screen")
 
     try:
-        info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+        info = find_game_window()
     except Exception as error:  # noqa: BLE001
         print(f"没找到游戏窗口：{str(error).splitlines()[0]}")
         return {"ok": False, "error": "no window"}

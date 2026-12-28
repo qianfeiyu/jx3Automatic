@@ -181,7 +181,7 @@ def main() -> int:
     args = parser.parse_args()
 
     from jx3auto.core.ps2 import Ps2Keyboard
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
 
     keyboard = Ps2Keyboard()
     if not keyboard.open():
@@ -190,7 +190,7 @@ def main() -> int:
     log("服务启动")
 
     mouse = None
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     u32 = ctypes.windll.user32
 
     CMD.parent.mkdir(parents=True, exist_ok=True)

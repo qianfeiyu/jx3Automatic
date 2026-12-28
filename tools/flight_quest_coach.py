@@ -34,9 +34,9 @@ def main() -> int:
 
     os.environ.setdefault("JX3_CAPTURE_METHOD", "screen")
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import find_window
+    from jx3auto.core.window import find_game_window
 
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     # 独立进程里跑，先自己把游戏切前台，否则截到的全是 DSH 窗口
     import ctypes
 

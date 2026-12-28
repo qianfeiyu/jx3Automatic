@@ -227,10 +227,10 @@ def main() -> int:
 
     os.environ.setdefault("JX3_CAPTURE_METHOD", "screen")
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
     from jx3auto.features.flight.coords import read_coords, read_coords_robust, reset_coord_reader
 
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     ensure_foreground(info.hwnd, timeout_s=1.0)
     time.sleep(0.3)
     keys = KeyClient()

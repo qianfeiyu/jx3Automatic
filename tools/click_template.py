@@ -37,7 +37,7 @@ def main() -> int:
     from jx3auto.core.capture import grab_window
     from jx3auto.core.run import resolve_template
     from jx3auto.core.vision import best_match, load_template
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
     from jx3auto.features.flight.keyclient import KeyClient
 
     path = resolve_template(ROOT / "templates", args.template)
@@ -46,7 +46,7 @@ def main() -> int:
         return 2
     template = load_template(path)
 
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     ensure_foreground(info.hwnd)
     time.sleep(0.3)
     frame = grab_window(info)

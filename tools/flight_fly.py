@@ -47,9 +47,9 @@ def main() -> int:
 
     os.environ.setdefault("JX3_CAPTURE_METHOD", "screen")
     from jx3auto.core.capture import grab_window
-    from jx3auto.core.window import ensure_foreground, find_window
+    from jx3auto.core.window import ensure_foreground, find_game_window
 
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     ensure_foreground(info.hwnd)
     time.sleep(0.6)
 

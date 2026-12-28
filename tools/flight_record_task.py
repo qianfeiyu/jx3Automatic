@@ -159,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from jx3auto.core.capture import grab_window
     from jx3auto.core.config import load_config
-    from jx3auto.core.window import find_window
+    from jx3auto.core.window import find_game_window
     from jx3auto.features.flight.coords import read_coords
     from jx3auto.features.flight.keys import FastKeySource
     from jx3auto.features.flight.recorder import FlightRecorder
@@ -184,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     info = None
     while True:
         try:
-            info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+            info = find_game_window()
             break
         except Exception as error:  # noqa: BLE001
             if time.time() >= deadline:

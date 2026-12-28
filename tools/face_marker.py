@@ -5,11 +5,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import cv2
 from jx3auto.core.capture import grab_window, save_image
 from jx3auto.core.interception_mouse import InterceptionMouse
-from jx3auto.core.window import ensure_foreground, find_window
+from jx3auto.core.window import ensure_foreground, find_game_window
 from jx3auto.features.nav.marker import face_marker
 
 def main():
-    info = find_window(title_contains=["剑网3", "剑侠情缘", "JX3Client"])
+    info = find_game_window()
     ensure_foreground(info.hwnd)
     tpl = cv2.imread("templates/nav/marker_luyin.png")
     mouse = InterceptionMouse(); mouse.open()
