@@ -33,11 +33,13 @@ from jx3auto.features.flight.arrow_heading import MinimapHeading  # noqa: E402
 from jx3auto.features.death import is_downed  # noqa: E402
 from jx3auto.features.flight.steering import deg_to_ms, turn_key_for  # noqa: E402
 from jx3auto.features.flight.replay import (  # noqa: E402
+    CORRECT_MAX_DEG,
     DEVIATION_LIMIT_UNITS,
     START_TOLERANCE_UNITS,
     aim_point,
     bearing_between,
     correction_angle,
+    correction_is_sane,
     inject_hold,
     distance,
     distance_to_path,
@@ -165,6 +167,8 @@ def main() -> int:
                         help="关闭段间纠偏")
     parser.add_argument("--correct-tol", type=float, default=6.0,
                         help="朝向偏差超过多少度才纠（默认 6°）")
+    parser.add_argument("--correct-max", type=float, default=CORRECT_MAX_DEG,
+                        help="单次纠偏角超过多少度就判为读数异常、跳过（默认 45°）")
     parser.add_argument("--inject-cooldown", type=float, default=1.2,
                         help="两次空中纠偏之间至少隔多久（秒），避免同向按键叠加")
     parser.add_argument("--land-above", type=float, default=0.0,
@@ -173,6 +177,8 @@ def main() -> int:
                              "所以宁可飞偏也不要中途放手（2026-12-02 连摔两次后定的）")
     parser.add_argument("--trace-heading", action="store_true",
                         help="回放时打印每一拍的朝向采样（排查朝向读数跳变）")
+    parser.add_argument("--trace-stage", action="store_true",
+                        help="回放时每拍读取并打印轻功段位（排查空中状态丢失/二段跳）")
     parser.add_argument("--correct-at", type=float, default=0.0,
                         help="横向偏离超过这么多（坐标单位，1600≈25尺）才注入纠偏")
     parser.add_argument("--ahead", type=float, default=3.0,
@@ -319,6 +325,18 @@ def main() -> int:
             return None
         delta = abs((again - base + 180.0) % 360.0 - 180.0)
         return again if delta <= spread else None
+
+    stage_reader = None
+    if args.trace_stage:
+        from jx3auto.features.flight.stage import STAGE_NAMES, StageReader
+
+        stage_reader = StageReader(
+            ROOT / "templates" / "flight" / "stage",
+            region=(1140, 392, 1560, 445),
+            allow_ocr=True,
+            ocr_scale=6.0,
+        )
+    last_stage_sig = None
 
     route_bearing = initial_bearing(route["track"])
     if not args.no_align:
@@ -468,7 +486,34 @@ def main() -> int:
                 )
                 print(f"  ⚠ {aborted_reason} → 回放中止")
                 break
-            current = read_coords(grab())
+            frame = grab()
+            current = read_coords(frame)
+            if args.trace_stage and stage_reader is not None:
+                stage_info = stage_reader.read(frame)
+                label = STAGE_NAMES.get(stage_info.stage, str(stage_info.stage))
+                if stage_info.seg:
+                    label += f"·{stage_info.seg}段"
+                print(f"     [段位] +{time.time() - started:4.1f}s {label}"
+                      f"（{stage_info.src} {str(stage_info.raw)[:16]!r} {stage_info.score:.2f}）"
+                      f" z={None if current is None else current.z}")
+                # 段位变化时把这一帧的段位条存图：OCR 会把「鹤」认成「馆」等，
+                # 存图才能在复现时肉眼确认到底是哪一段（2026-12-29）。
+                sig = (stage_info.stage, stage_info.seg)
+                if sig != last_stage_sig:
+                    last_stage_sig = sig
+                    try:
+                        import cv2
+
+                        x0, y0, x1, y1 = stage_reader.region  # type: ignore[misc]
+                        crop = frame[y0:y1, x0:x1]
+                        path = (ROOT / "debug" / "stage_trace"
+                                / f"{time.strftime('%Y%m%d-%H%M%S')}_{stage_info.stage}_{stage_info.seg}.png")
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        cv2.imwrite(str(path), crop)
+                        cv2.imwrite(str(path.with_name(path.stem + "_full.jpg")), frame,
+                                    [cv2.IMWRITE_JPEG_QUALITY, 85])
+                    except Exception as exc:  # 诊断用，失败不影响回放
+                        print(f"     [段位] 截图保存失败：{exc}")
             if current is None:
                 continue
             gap_now = distance_to_path(current.x, current.y, route["track"])
@@ -519,6 +564,9 @@ def main() -> int:
                                                             route["track"], elapsed, args.ahead)
                                     if diff is not None and abs(diff) <= args.correct_tol:
                                         diff = None
+                    if diff is not None and not correction_is_sane(diff, args.correct_max):
+                        print(f"     纠偏角 {diff:+.1f}° 超过 {args.correct_max:.0f}° → 判为读数/状态异常，跳过")
+                        diff = None
                     if diff is not None and abs(diff) > args.correct_tol:
                         key = "]" if diff > 0 else "["
                         # 只补一半误差 + 冷却，避免一次转飞或连续叠加

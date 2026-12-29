@@ -10,6 +10,7 @@ from jx3auto.features.flight.replay import (
     aim_point,
     bearing_between,
     correction_angle,
+    correction_is_sane,
     nearest_track_time,
     arrival_time,
     distance_to_path,
@@ -466,3 +467,19 @@ def test_correction_angle_uses_position_progress_not_wall_time():
     track = [(0.0, 0.0, 0.0), (10.0, 1000.0, 0.0)]
     angle = correction_angle((500.0, 0.0), 90.0, track, 0.0)
     assert angle is not None and abs(angle) < 2.0
+
+
+def test_correction_is_sane_rejects_absurd_angles():
+    """偏离只有几尺却读出 ±100° 以上的纠偏角 → 判为读数/状态异常，不能照着转。"""
+    assert correction_is_sane(0.0)
+    assert correction_is_sane(6.0)
+    assert correction_is_sane(-44.9)
+    assert correction_is_sane(45.0)
+    assert not correction_is_sane(45.1)
+    assert not correction_is_sane(98.3)
+    assert not correction_is_sane(-105.2)
+    assert not correction_is_sane(None)
+
+    # 阈值可调
+    assert not correction_is_sane(20.0, max_angle=15.0)
+    assert correction_is_sane(10.0, max_angle=15.0)

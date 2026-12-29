@@ -15,6 +15,7 @@ import argparse
 import ctypes
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -73,12 +74,28 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
     纠偏（只在整条回放时）、支持取消。分两条命令是历史原因，逻辑本是一份。
 
     返回补松的键数。
+
+    2026-12-30：回放线程在双击 W 附近多次迟到 0.1~0.6 秒，trace 抓到
+    hb_slow dur=0.124（写心跳文件）和 read_slow dur=0.036（读注入文件）——
+    文件 I/O 偶尔阻塞在关键时序上，把双击 W 的节奏打乱、大轻功起不来。
+    所以：心跳改由后台线程写，trace 先攒内存、回放结束再一次性落盘，
+    主循环里不再做任何写文件操作。
     """
     base = time.perf_counter()
+    trace_path = ROOT / "debug" / "key_play_trace.log"
+    trace_lines: list[str] = []
+    deferred_logs: list[str] = []
+
+    def emit(message: str) -> None:
+        trace_lines.append(f"{time.time():.3f} {message}")
+
+    emit(
+        f"play_start base={base:.4f} events={len(events)} "
+        f"seg_from={seg_from:.3f} seg_to={seg_to} inject={allow_inject}"
+    )
     # 回放起点时刻（epoch 秒）写给客户端：客户端一直用自己发命令前后的 time.time()
     # 当 elapsed，可服务端要先 ensure_foreground + sleep(0.15) 才真正开始放，
-    # 两者差 0.3~1 秒 → 纠偏判断的 elapsed / 「距下次纵跃」全都错位，
-    # 而且循环会在回放真正结束前退出（2026-12-25 测到 15.7/15.9 尺落点偏差的来源之一）。
+    # 两者差 0.3~1 秒 → 纠偏判断的 elapsed / 「距下次纵跃」全都错位。
     try:
         (ROOT / "debug" / "key_play_clock").write_text(f"{time.time():.3f}", encoding="ascii")
     except OSError:
@@ -87,35 +104,52 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
     cancel_path = ROOT / "debug" / "key_cancel"
     inject_path = ROOT / "debug" / "key_inject.jsonl"
     inject_offset = 0
-    heartbeat_last = 0.0
+    poll_last = 0.0
 
-    def touch_heartbeat() -> None:
-        """回放心跳：客户端据此发现按键服务已崩溃。
+    hb_stop = threading.Event()
 
-        2026-12-23 服务在回放第 12.7 秒抛异常退出，route_replay 没任何感知，
-        继续「监督」，日志还写「按时间线跑完」。
-        """
-        nonlocal heartbeat_last
-        now = time.time()
-        if now - heartbeat_last < 0.2:
-            return
-        heartbeat_last = now
-        try:
-            HEARTBEAT.write_text(f"{now:.3f}", encoding="ascii")
-        except OSError:
-            pass
+    def heartbeat_loop() -> None:
+        """回放心跳：客户端据此发现按键服务已崩溃。放到后台线程，别占回放线程。"""
+        while not hb_stop.is_set():
+            try:
+                HEARTBEAT.write_text(f"{time.time():.3f}", encoding="ascii")
+            except OSError:
+                pass
+            hb_stop.wait(1.0)
+
+    hb_thread = threading.Thread(target=heartbeat_loop, daemon=True)
+    hb_thread.start()
 
     def poll_injects() -> None:
         """运行中注入：客户端往 key_inject.jsonl 追加 {"key":"[","hold_ms":28}，
-        服务端读到就按——事件间隙也轮询，不只是事件循环里读一次。"""
-        nonlocal inject_offset
-        touch_heartbeat()
+        服务端读到就按——事件间隙也轮询，不只是事件循环里读一次。
+
+        2026-12-30：限到 30ms 一次，先 stat 看文件大小变了才读。"""
+        nonlocal inject_offset, poll_last
+        now_perf = time.perf_counter()
+        if now_perf - poll_last < 0.03:
+            return
+        poll_last = now_perf
         if not allow_inject:
             return
+        t_stat = time.perf_counter()
+        try:
+            size = inject_path.stat().st_size
+        except OSError:
+            return
+        stat_dur = time.perf_counter() - t_stat
+        if stat_dur > 0.02:
+            emit(f"stat_slow dur={stat_dur:.3f}")
+        if size <= inject_offset:
+            return
+        t_read = time.perf_counter()
         try:
             text = inject_path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
-            text = ""
+            return
+        read_dur = time.perf_counter() - t_read
+        if read_dur > 0.02:
+            emit(f"read_slow dur={read_dur:.3f}")
         if len(text) > inject_offset:
             for line in text[inject_offset:].splitlines():
                 line = line.strip()
@@ -127,45 +161,81 @@ def _play_timeline(keyboard, events, *, seg_from=0.0, seg_to=None, allow_inject=
                     continue
                 ikey = str(cmd.get("key", ""))
                 if ikey:
+                    t0 = time.perf_counter()
                     keyboard.press(ikey, hold_ms=int(cmd.get("hold_ms", 30)))
-                    log(f"inject press {ikey}")
+                    t1 = time.perf_counter()
+                    deferred_logs.append(f"inject press {ikey}")
+                    emit(
+                        f"inject key={ikey} hold_ms={cmd.get('hold_ms', 30)} "
+                        f"at={t0 - base:+.3f} dur={t1 - t0:.3f}"
+                    )
             inject_offset = len(text)
 
-    touch_heartbeat()
-    for event in events:
-        poll_injects()
-        # 允许中途取消：客户端中止回放时写 key_cancel，否则 play 会把剩下几十秒
-        # 的按键全部按完（release_all 还排在它后面）。
-        if cancel_path.exists():
+    result = 0
+    try:
+        for event in events:
+            poll_injects()
+            # 允许中途取消：客户端中止回放时写 key_cancel，否则 play 会把剩下几十秒
+            # 的按键全部按完（release_all 还排在它后面）。
+            if cancel_path.exists():
+                try:
+                    cancel_path.unlink()
+                except OSError:
+                    pass
+                deferred_logs.append("play cancelled")
+                break
             try:
-                cancel_path.unlink()
-            except OSError:
-                pass
-            log("play cancelled")
-            break
-        try:
-            dt = float(event.get("dt", 0.0))
-        except (TypeError, ValueError):
-            continue
-        if dt < seg_from:
-            continue
-        if seg_to is not None and dt >= seg_to:
-            break
-        _wait_until(base + dt - seg_from, poll=poll_injects)
-        key = str(event.get("key", ""))
-        if not key:
-            continue
-        if bool(event.get("down", True)):
-            keyboard.key_down(key)
-            pressed.add(key)
-        else:
+                dt = float(event.get("dt", 0.0))
+            except (TypeError, ValueError):
+                continue
+            if dt < seg_from:
+                continue
+            if seg_to is not None and dt >= seg_to:
+                break
+            scheduled = base + dt - seg_from
+            _wait_until(scheduled, poll=poll_injects)
+            actually = time.perf_counter()
+            if actually - scheduled > 0.05:
+                # 2026-12-30：回放线程被抢时迟到 0.1~0.6 秒，双击 W 的节奏会被打乱；
+                # 迟到就把后续整条时间线顺延同样时长，相对时序不变。
+                base += actually - scheduled
+                emit(f"rebase dt={dt:.3f} late={actually - scheduled:+.3f}")
+            key = str(event.get("key", ""))
+            if not key:
+                continue
+            is_down = bool(event.get("down", True))
+            sent_at = time.perf_counter()
+            if is_down:
+                keyboard.key_down(key)
+                pressed.add(key)
+            else:
+                keyboard.key_up(key)
+                pressed.discard(key)
+            emit(f"ev dt={dt:.3f} late={sent_at - scheduled:+.3f} key={key} down={is_down}")
+        for key in sorted(pressed):
             keyboard.key_up(key)
-            pressed.discard(key)
-    for key in sorted(pressed):
-        keyboard.key_up(key)
-    return len(pressed)
+        result = len(pressed)
+    finally:
+        hb_stop.set()
+        hb_thread.join(timeout=0.3)
+        try:
+            with trace_path.open("a", encoding="utf-8") as handle:
+                for line in trace_lines:
+                    handle.write(line + "\n")
+        except OSError:
+            pass
+        for message in deferred_logs:
+            log(message)
+    return result
 
 def main() -> int:
+    try:
+        # 回放线程要当关键线程：设为高优先级 + 1ms 定时器，别被客户端的 OCR 抢走
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x00000080)
+        ctypes.windll.winmm.timeBeginPeriod(1)
+    except Exception:  # noqa: BLE001
+        pass
     # 必须先声明 DPI 感知：否则 Windows 会把屏幕尺寸报成缩放后的逻辑尺寸（2048×1152），
     # 我们传的游戏坐标（2560×1351 基准）会被算超界、钳到屏幕边缘，点击就落到别处。
     try:

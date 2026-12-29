@@ -573,6 +573,21 @@ def inject_hold(diff_deg: float, rate: float = INJECT_RATE, gain: float = INJECT
     return max(INJECT_MIN_MS, min(INJECT_MAX_MS, ms))
 
 
+# 单次纠偏角的上限：起飞前朝向已经对齐，中途不可能真的差出 45° 以上
+CORRECT_MAX_DEG = 45.0
+
+
+def correction_is_sane(diff_deg: float | None, max_angle: float = CORRECT_MAX_DEG) -> bool:
+    """纠偏角是否在可信范围内（超过 max_angle 当作读数/状态异常，跳过这次纠偏）。
+
+    2026-12-26 仰天池去程：偏离只有 2 尺却读出 +98.3°，照着注入 80ms 后把航线
+    拐出 42.9 尺；2026-12-29 喂龟回程又连续出现 ±105~167° 的注入，落点偏了
+    1116 尺。能稳定读出这么大角度，多半是小地图箭头认错/角色状态异常，不是
+    真的航向 —— 宁可这一次不纠，也不能把船拐歪。
+    """
+    return diff_deg is not None and abs(diff_deg) <= max_angle
+
+
 def arrival_time(track: list[tuple[float, float, float]], tol: float = 200.0) -> float | None:
     """「到达终点」的时刻：最后一次进入终点附近之后就没再离开过的时间点。
 
