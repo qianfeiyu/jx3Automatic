@@ -37,7 +37,7 @@ UNITS_PER_SECOND = 313.0   # 步行速度（实测 302~324）
 UNITS_PER_CHI = 65.0       # 1 尺 ≈ 65 坐标单位（两点交叉验证：409/6.3=64.9、1364/21=65.0）
 STOP_UNITS = 190.0         # 约 3 尺，进交互范围（实测 2.2~2.7 尺按 F 有效，3.5 尺无效）
 TURN_THRESHOLD = 15.0      # 偏差超过这个角度就先转
-MAX_WALK = 2.6             # 单次最多走这么久（远处大步提速；近处会自动收小，见 step_len）
+MAX_WALK = 3.1             # 单次最多走这么久（远处大步提速；近处会自动收小，见 step_len）
 CLIFF_DROP = 5000.0        # 一步之内掉这么多单位（≈77 尺）就当悬崖，标记禁行
 # 读条进度文字（如「积雪 (1.25/3.00)」「参悟 0.0/60.00」）：屏幕下方中央。
 CAST_BAR_REGION = (1000, 860, 660, 220)   # x, y, w, h（全屏 2560x1351）
@@ -84,6 +84,8 @@ def main() -> int:
     parser.add_argument("--fresh", action="store_true", help="忽略已学到的墙，从空地图开始")
     parser.add_argument("--jump-gap", type=int, default=220,
                         help="二段跳两下空格的间隔（毫秒，默认 220）")
+    parser.add_argument("--trace-time", action="store_true",
+                        help="每轮打印「距上一轮」的耗时（排查走路走两步停一下）")
     parser.add_argument("--interact-name", default="",
                         help="到达后按 F 前先确认右侧交互列表第一条是这个 NPC"
                              "（默认取目标点表里的 interact_name）")
@@ -361,6 +363,7 @@ def main() -> int:
             print(f"     撞住了 → 标记墙 {cell}（累计 {blocked_count} 格）")
 
         pending = None   # 上一轮走完后的结果，留到下一轮这帧坐标上判定（省一次抓屏+OCR）
+        last_round_at = 0.0
 
         while round_index < rounds and attempts < max_attempts:
             attempts += 1
@@ -505,9 +508,9 @@ def main() -> int:
                 # 现在一口气瞄前方 step_units 内最远的航点（不跨未跳过的跳跃点、不抄近路），
                 # 少停几次，也少一次转向/对齐的开销。
                 if dh > 1300.0:
-                    path_step = 800.0
+                    path_step = 950.0
                 elif dh > 400.0:
-                    path_step = 450.0
+                    path_step = 500.0
                 else:
                     path_step = 190.0
                 goal_index = path_goal_index(
@@ -568,6 +571,11 @@ def main() -> int:
                 f"  第 {round_index} 轮：距目标 {dh / UNITS_PER_CHI:.1f} 尺"
                 f"｜航点 ({waypoint[0]:.0f},{waypoint[1]:.0f})｜差 {diff_txt}"
             )
+            if args.trace_time:
+                now_ts = time.time()
+                gap = now_ts - last_round_at if last_round_at else 0.0
+                last_round_at = now_ts
+                print(f"     [time] 距上一轮 {gap:.2f}s")
 
             # 读不到朝向绝不盲走——这是最高优先级的一条
             if now_heading is None:
@@ -586,11 +594,11 @@ def main() -> int:
                 # 估算，实际转速偏差大时会转过头、左右摆（2026-12-16 在柒柒 6 尺处
                 # 实测：差 +8 → +123 → +90 → +60 一直收敛不了）。
                 align_bearing(bearing, heading, keys, tol=TURN_THRESHOLD, rounds=5, fine=False)
-                continue
-            # 中等偏差且离得还远：走闭环精调（含鼠标微调）
-            if abs(diff) > TURN_THRESHOLD and dh > CLOSE_UNITS:
+            elif abs(diff) > TURN_THRESHOLD and dh > CLOSE_UNITS:
+                # 中等偏差且离得还远：走闭环精调（含鼠标微调）
                 align_bearing(bearing, heading, keys, tol=TURN_THRESHOLD, rounds=3)
-                continue
+            # 2026-12-29 提速：转完不在原地 continue 重读一遍「截图+坐标+朝向」——
+            # 转是原地转的，位置和航点都没变，直接接着走这一轮（每轮省 0.3~0.5 秒）。
 
             walk = min(MAX_WALK, max(0.15, step_len / UNITS_PER_SECOND))
             keys.key_down("w")
