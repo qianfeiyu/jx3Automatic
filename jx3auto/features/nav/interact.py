@@ -30,9 +30,6 @@ _F_MARK = re.compile(r"[【\[]\s*[Ff]\s*[】\]]")
 # 「目标/焦点列表」「毛目标/焦点列表」）。这些不是交互项，直接排除。
 _NOISE_WORDS = ("目标", "焦点", "列表", "统计", "伤害", "面板")
 
-# ESC 弹出系统菜单时的特征文字（误触了要再 ESC 关掉）
-SYSTEM_MENU_TEXTS = ("系统设置", "退出游戏", "返回角色")
-
 _ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -151,11 +148,10 @@ def ensure_interact_target(
 
     - 列表第一条就是它 → True
     - 列表在、第一条不是它 → 调 toward()（朝目标 NPC 挪一小步，地图方位对齐）再读
-    - 列表看不见（对话/过场把 UI 藏了）→ ESC 退出；若是 ESC 弹出的系统菜单，
-      再按一次关掉
+    - 列表看不见 → 同样朝目标挪一小步再看，**不按 ESC**（2026-12-30 实跑：
+      静坐回来交任务时列表暂时看不见，ESC 弹出系统菜单、再 ESC 关掉，循环 8 次
+      白等了一分多钟；列表消失多半只是站偏/视角没对上）
     """
-    from jx3auto.core.ocr import has_text
-
     for attempt in range(1, tries + 1):
         frame = frame_fn()
         target = f_target(frame)
@@ -170,13 +166,11 @@ def ensure_interact_target(
             toward()
             time.sleep(settle_s)
             continue
-        log(f"    看不到交互列表（可能过场对话把界面藏了）（第 {attempt} 次）→ ESC 退出")
-        keys.press("esc", hold_ms=80)
-        time.sleep(0.5)
-        frame = frame_fn()
-        if any(has_text(frame, word) for word in SYSTEM_MENU_TEXTS):
-            log("    ESC 弹出了系统菜单 → 再 ESC 关掉")
-            keys.press("esc", hold_ms=80)
-            time.sleep(0.4)
+        log(f"    看不到交互列表（第 {attempt} 次）→ 朝「{name}」挪一小步再看")
+        if toward is None:
+            log("    没有「朝目标挪步」的方法，不盲走")
+            return False
+        toward()
+        time.sleep(settle_s)
     log(f"    试了 {tries} 次，「{name}」还是不在交互列表第一条")
     return False

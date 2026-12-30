@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import jx3auto.core.ocr as ocr_mod
 from jx3auto.features.nav import interact
 
 
@@ -110,14 +109,29 @@ def test_ensure_target_without_toward_does_not_walk(monkeypatch):
     assert keys.actions == []
 
 
-def test_ensure_target_escapes_when_no_list(monkeypatch):
+def test_ensure_target_no_list_nudges_instead_of_esc(monkeypatch):
+    # 2026-12-30：交任务时列表暂时看不到，旧逻辑 ESC→系统菜单→ESC 循环 8 次
     seq = iter([[], [], [("柒柒【F】", (1713, 727))]])
 
     def ocr(frame, region):
         return next(seq, [("柒柒【F】", (1713, 727))])
 
     monkeypatch.setattr(interact, "ocr_texts", ocr)
-    monkeypatch.setattr(ocr_mod, "has_text", lambda frame, word: False)
     keys = FakeKeys()
-    assert interact.ensure_interact_target(lambda: object(), keys, "柒柒") is True
-    assert ("press", "esc") in keys.actions
+    stepped = []
+
+    def toward():
+        stepped.append(1)
+
+    assert interact.ensure_interact_target(
+        lambda: object(), keys, "柒柒", toward=toward
+    ) is True
+    assert stepped == [1]
+    assert ("press", "esc") not in keys.actions
+
+
+def test_ensure_target_no_list_without_toward_does_not_press_esc(monkeypatch):
+    monkeypatch.setattr(interact, "ocr_texts", lambda frame, region: [])
+    keys = FakeKeys()
+    assert interact.ensure_interact_target(lambda: object(), keys, "柒柒") is False
+    assert keys.actions == []

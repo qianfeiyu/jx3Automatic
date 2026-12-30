@@ -182,6 +182,16 @@ def detect_subquest(lines):
     return None, None
 
 
+def handin_still_pending(lines, keyword: str) -> bool:
+    """追踪栏里这条任务还挂着【可交】→ 交任务没成功。
+
+    2026-12-30 实跑：点完「交任务」追踪栏还是「勤修不辍·纯阳【可交】」，
+    主人查出原因是任务奖励满了导致提交失败。所以点完必须回读追踪栏校验。
+    """
+    joined = " ".join(_ANGLE_NAMEPLATE.sub("", str(text)) for text, _ in lines)
+    return keyword in joined and "可交" in joined
+
+
 def dialog_open(lines) -> bool:
     # 2026-12-28 实测：世界里的 NPC 名牌「<纯阳·守卫>」划过左上区域，
     # 其中的「纯阳·」会把 dialog_open 骗成 True → 不按 F 就去点「勤修不辍」→ 失败。
@@ -281,6 +291,17 @@ def handin_subquest(log: RunLog, item: dict) -> bool:
         log.log("  ✗ 没找到「交任务」")
         return False
     time.sleep(1.2)
+    _info, frame = grab()
+    lines = read_lines(frame, TRACKER_REGION)
+    if handin_still_pending(lines, item["keyword"]):
+        time.sleep(1.5)
+        _info, frame = grab()
+        lines = read_lines(frame, TRACKER_REGION)
+    if handin_still_pending(lines, item["keyword"]):
+        log.log(f"  ✗ 交任务失败：追踪栏还是「{item['keyword']}【可交】」")
+        log.log("    常见原因：任务奖励满了会导致提交失败——请主人清一下背包/奖励空间再交")
+        log.log("    追踪栏：" + " | ".join(t for t, _ in lines[:5]))
+        return False
     return True
 
 
@@ -296,6 +317,17 @@ def handin_total(log: RunLog) -> bool:
         log.log("  ✗ 没找到「交任务」")
         return False
     time.sleep(1.2)
+    _info, frame = grab()
+    lines = read_lines(frame, TRACKER_REGION)
+    if handin_still_pending(lines, "勤修不辍"):
+        time.sleep(1.5)
+        _info, frame = grab()
+        lines = read_lines(frame, TRACKER_REGION)
+    if handin_still_pending(lines, "勤修不辍"):
+        log.log("  ✗ 交任务失败：追踪栏还是「勤修不辍·纯阳【可交】」")
+        log.log("    常见原因：任务奖励满了会导致提交失败——请主人清一下背包/奖励空间再交")
+        log.log("    追踪栏：" + " | ".join(t for t, _ in lines[:5]))
+        return False
     return True
 
 
@@ -417,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
         started = time.monotonic()
         if not handin_total(log):
             log.save_frame("handin_total_fail.png", grab()[1])
-            log.set_state(status="failed", error="handin total")
+            log.set_state(status="failed", error="交任务失败：任务还在【可交】（可能任务奖励满了）")
             return 10
         log.log(f"  总任务交完，用时 {time.monotonic() - started:.1f} 秒")
         log.log("== 阶段4：校验 ==")

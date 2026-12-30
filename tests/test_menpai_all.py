@@ -107,3 +107,21 @@ def test_run_log_writes_latest_and_state(tmp_path):
     assert "hello" in latest.read_text(encoding="utf-8")
     assert log.latest_state.exists()
     assert "测试" in log.latest_state.read_text(encoding="utf-8")
+
+
+def test_handin_still_pending_detects_unsubmitted_quest():
+    lines = [
+        ("勤修不辍·纯阳【可交】", (2403, 884)),
+        ("在纯阳找柒柒交任务。", (2410, 905)),
+    ]
+    assert menpai_all.handin_still_pending(lines, "勤修不辍")
+    assert not menpai_all.handin_still_pending(lines, "砚墨拓临")
+
+
+def test_handin_still_pending_false_after_handin():
+    lines = [
+        ("封石之能·伍", (2449, 822)),
+        ("勤修不辍·纯阳【日常】", (2404, 885)),
+        ("回纯阳宫找到柒柒完成三次门派修行：0/3", (2345, 905)),
+    ]
+    assert not menpai_all.handin_still_pending(lines, "勤修不辍")
